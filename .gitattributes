@@ -34,3 +34,6 @@ lib/msl/include/MSL_C/* text eol=lf
 *.h linguist-language=C
 *.inc linguist-language=Assembly
 *.py linguist-language=Python
+
+# Applied byte for byte
+/subprojects/packagefiles/libntr_platin_dual.patch -text

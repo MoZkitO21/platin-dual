@@ -31,6 +31,8 @@
 
 #include "res/text/bank/pokemon_center_2f_common.h"
 #include "res/text/bank/unk_0353.h"
+#include "global/pm_version.h"
+#include "port/rom_language.h"
 
 typedef struct BattleRegulationMenu {
     ListMenu *listMenuRegulations;
@@ -361,10 +363,16 @@ static void ShowBattleRegulationRules(BattleRegulationMenu *menu)
             }
             break;
         case BATTLE_REGULATION_RULE_HEIGHT_RESTRICT:
-            ruleValue = (ruleValue >= 0) ? (((ruleValue * 10 * 1000) / 254 + 5) / 10) : -(((-ruleValue * 10 * 1000) / 254 + 5) / 10);
+            if (RomLanguage_IsGerman()) {
+                // metres
+                StringTemplate_SetNumber(strTemplate, 0, abs(ruleValue / 10), 2, 0, 1);
+                StringTemplate_SetNumber(strTemplate, 1, abs(ruleValue % 10), 1, 2, 1);
+            } else {
+                ruleValue = (ruleValue >= 0) ? (((ruleValue * 10 * 1000) / 254 + 5) / 10) : -(((-ruleValue * 10 * 1000) / 254 + 5) / 10);
 
-            StringTemplate_SetNumber(strTemplate, 0, abs(ruleValue / 12), 2, 0, 1);
-            StringTemplate_SetNumber(strTemplate, 1, abs(ruleValue % 12), 2, 2, 1);
+                StringTemplate_SetNumber(strTemplate, 0, abs(ruleValue / 12), 2, 0, 1);
+                StringTemplate_SetNumber(strTemplate, 1, abs(ruleValue % 12), 2, 2, 1);
+            }
 
             if (ruleValue == 0) {
                 valueMessage = Unk0353_Text_NoRestrictions;
@@ -373,7 +381,9 @@ static void ShowBattleRegulationRules(BattleRegulationMenu *menu)
             }
             break;
         case BATTLE_REGULATION_RULE_WEIGHT_RESTRICT:
-            ruleValue = (ruleValue >= 0) ? (((ruleValue * 220462) + 50000) / 100000) : -(((-ruleValue * 220462) + 50000) / 100000);
+            if (!RomLanguage_IsGerman()) { // kilograms
+                ruleValue = (ruleValue >= 0) ? (((ruleValue * 220462) + 50000) / 100000) : -(((-ruleValue * 220462) + 50000) / 100000);
+            }
             StringTemplate_SetNumber(strTemplate, 0, abs(ruleValue), 3, 0, 1);
 
             if (ruleValue == 0) {

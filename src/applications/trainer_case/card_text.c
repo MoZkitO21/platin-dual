@@ -16,6 +16,7 @@
 #include "trainer_case.h"
 
 #include "res/text/bank/trainer_card.h"
+#include "global/pm_version.h"
 
 #define TRAINER_CARD_WINDOW_PARTIAL_WIDTH 17
 #define TRAINER_CARD_WINDOW_FULL_WIDTH    28

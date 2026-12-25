@@ -8,6 +8,8 @@ This repository mixes code from several sources under different terms.
 | The decompiled game code and data (`src/`, `include/`, `asm/`, `res/`, ...) | [pret/pokeplatinum](https://github.com/pret/pokeplatinum) | None. The decompilation carries no license. | — |
 | PC port changes to the decompilation | [cybervisi0n/pokeplatinum](https://github.com/cybervisi0n/pokeplatinum) | None stated | — |
 | [port-common](https://github.com/SilasMayes/port-common) (meson subproject: save slots, autosave, cheats, the Gear UI...) | Silas Mayes | MIT | [licenses/port-common.txt](licenses/port-common.txt) |
+| Platin Dual's changes and additions to all of the above | MoZkitO21 | MIT, for what isn't derived from code without a license | [LICENSE](LICENSE) |
+| The painted battle backgrounds (`src/port/battle_backdrop_data.inc`) | the CFRU team and Leob0505, through [Team Aqua's Asset Repo](https://github.com/Pawkkie/Team-Aquas-Asset-Repo) | Free to use and edit, with credit | [licenses/battle-backgrounds.txt](licenses/battle-backgrounds.txt) |
 
 *Pokémon* and *Pokémon Platinum* are trademarks and copyrights of Nintendo, Game Freak and Creatures. This
 project is not affiliated with or endorsed by them, or by pret or cybervisi0n.

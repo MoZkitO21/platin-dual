@@ -31,6 +31,7 @@
 
 #include "res/graphics/pokedex/zukan.naix"
 #include "res/text/bank/pokedex.h"
+#include "port/rom_language.h"
 
 #define EXITSEARCH (1 << 1)
 
@@ -868,7 +869,7 @@ static void FilterTypeMessage(PokedexGraphicData **param0, int typeFilter, enum 
 
     switch (typeFilter) {
     case FT_NONE:
-        entryID = pl_msg_pokedex_dash;
+        entryID = RomLanguage_IsGerman() ? pl_msg_pokedex_nonetype : pl_msg_pokedex_dash;
         break;
     case FT_NORMAL:
         entryID = pl_msg_pokedex_normal;

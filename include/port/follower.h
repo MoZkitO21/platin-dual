@@ -37,6 +37,9 @@ void Follower_Update(void);
 // The map object is the follower (map_object.c: not saved; field input: talking)
 BOOL Follower_IsFollower(const MapObject *mapObj);
 
+// The follower is about to be drawn, the player's step or warp of this frame done (map_object.c)
+void Follower_BeforeDraw(MapObject *mapObj);
+
 // The player talked to it (unk_0203C954.c)
 void Follower_Talk(FieldSystem *fieldSystem, MapObject *mapObj);
 

@@ -32,6 +32,7 @@
 #include "unk_02039814.h"
 #include "unk_02039A64.h"
 #include "unk_0209A74C.h"
+#include "port/rom_language.h"
 
 #ifdef SDK_PORT
 #include "port/frame_rate.h"
@@ -80,6 +81,7 @@ extern const ApplicationManagerTemplate gOpeningCutsceneAppTemplate;
 void NitroMain(void)
 {
 #ifdef SDK_PORT
+    RomLanguage_Init();
     SIM_Config_prj_init();
     // Point the save file at the slot in use before the save is loaded
     SaveSlots_Init();

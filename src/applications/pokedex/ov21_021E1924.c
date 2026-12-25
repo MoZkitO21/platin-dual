@@ -37,6 +37,7 @@
 
 #include "res/graphics/pokedex/zukan.naix"
 #include "res/text/bank/pokedex.h"
+#include "port/rom_language.h"
 
 typedef struct {
     int *unk_00;
@@ -130,6 +131,21 @@ static u32 const Unk_ov21_021E9D98[(7 - 2 + 1)] = {
     0xA,
     0x0
 };
+
+// The German game's buttons: English first
+static u32 const sLanguageButtonAnimsGerman[(7 - 2 + 1)] = {
+    0x6,
+    0x2,
+    0x4,
+    0x8,
+    0xA,
+    0x0
+};
+
+static inline u32 LanguageButtonAnim(int button)
+{
+    return RomLanguage_IsGerman() ? sLanguageButtonAnimsGerman[button] : Unk_ov21_021E9D98[button];
+}
 
 void ov21_021E1924(PokedexScreenManager *param0, PokedexApp *param1, enum HeapID heapID)
 {
@@ -730,7 +746,7 @@ static void ov21_021E22C8(UnkStruct_ov21_021E2588 *param0, PokedexGraphicData **
         v1.position.x = Unk_ov21_021E9D80[v3];
         param0->unk_00[v3 + 2] = SpriteList_Add(&v1);
 
-        Sprite_SetAnim(param0->unk_00[v3 + 2], Unk_ov21_021E9D98[v3]);
+        Sprite_SetAnim(param0->unk_00[v3 + 2], LanguageButtonAnim(v3));
     }
 
     v1.priority = 31 - 1;
@@ -1136,7 +1152,7 @@ static void ov21_021E29A4(Sprite *param0, int param1, int param2)
 
     GF_ASSERT((param2 >= 2) && (param2 < 8));
 
-    v0 = Unk_ov21_021E9D98[param2 - 2];
+    v0 = LanguageButtonAnim(param2 - 2);
 
     if (param1 == 1) {
         Sprite_SetAnim(param0, v0 + 1);

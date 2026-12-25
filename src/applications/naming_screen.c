@@ -51,6 +51,7 @@
 #include "res/graphics/naming_screen/namein.naix"
 #include "res/text/bank/generic_names.h"
 #include "res/text/bank/naming_screen.h"
+#include "port/rom_language.h"
 
 // if these are modified, NamingScreen_InitializeCharsGraphics
 // and calls to NamingScreen_PrintChars need to be adjusted.
@@ -861,6 +862,72 @@ static const charcode_t *sCharCodes[][5] = {
         sCharCodesNumpad345,
     }
 };
+
+// The German game's keyboard: umlauts in the empty fourth row, and a third quotation mark
+static const charcode_t sCharCodesUpper3German[] = {
+    CHAR_A_DIERESIS,
+    CHAR_O_DIERSIS,
+    CHAR_U_DIERESIS,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_EOS,
+};
+
+static const charcode_t sCharCodesLower3German[] = {
+    CHAR_a_DIERESIS,
+    CHAR_o_DIERSIS,
+    CHAR_u_DIERESIS,
+    CHAR_ESZETT,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_EOS,
+};
+
+static const charcode_t sCharCodesOthers1German[] = {
+    CHAR_DOUBLE_QUOTE_OPEN,
+    CHAR_DOUBLE_QUOTE_CLOSE_INVERTED,
+    CHAR_DOUBLE_QUOTE_CLOSE,
+    CHAR_SINGLE_QUOTE_OPEN,
+    CHAR_SINGLE_QUOTE_CLOSE,
+    CHAR_PAREN_OPEN,
+    CHAR_PAREN_CLOSE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_SPACE,
+    CHAR_EOS,
+};
+
+static const charcode_t *CharCodesRow(int page, int row)
+{
+    if (RomLanguage_IsGerman()) {
+        if (page == 0 && row == 3) {
+            return sCharCodesUpper3German;
+        } else if (page == 1 && row == 3) {
+            return sCharCodesLower3German;
+        } else if (page == 2 && row == 1) {
+            return sCharCodesOthers1German;
+        }
+    }
+    return sCharCodes[page][row];
+}
 
 static const charcode_t sJPCharConversionTable[][3] = {
     { CHAR_HIRAGANA_A, CHAR_WIDE_SPACE, CHAR_HIRAGANA_SMALL_A },
@@ -2831,7 +2898,7 @@ static void NamingScreen_LoadKeyboardLayout(charcode_t out[][13], const int inde
 
     for (j = 0; j < NMS_NUM_ROWS - 1; j++) {
         for (i = 0; i < NMS_NUM_COLS; i++) {
-            out[1 + j][i] = sCharCodes[index][j][i];
+            out[1 + j][i] = CharCodesRow(index, j)[i];
         }
     }
 }
@@ -3178,7 +3245,7 @@ static void NamingScreen_InitializeCharsGraphics(
     for (i = 0; i < 5; i++) {
         NamingScreen_PrintChars(
             window,
-            sCharCodes[currentCharsIdx][i],
+            CharCodesRow(currentCharsIdx, i),
             0,
             i * 19 + 4,
             16,

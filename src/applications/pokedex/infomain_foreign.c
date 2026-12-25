@@ -34,6 +34,7 @@
 
 #include "res/graphics/pokedex/zukan.naix"
 #include "res/text/bank/pokedex.h"
+#include "global/pm_version.h"
 
 #define POKEDEX_TYPE_ICON_BACKGROUND_BOX_CELL 0x11
 #define POKEDEX_TYPE_ICON_RESOURCE_OFFSET     4000

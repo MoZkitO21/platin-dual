@@ -8,6 +8,7 @@
 #include "message_util.h"
 #include "pokedex_language.h"
 #include "string_gf.h"
+#include "port/rom_language.h"
 
 enum LangIndex {
     LI_JAPANESE,
@@ -27,6 +28,16 @@ static const u8 messageBankLanguageOrder[NUM_LANGUAGES] = {
     LI_JAPANESE
 };
 
+// The German game lists its own language first
+static const u8 messageBankLanguageOrderGerman[NUM_LANGUAGES] = {
+    LI_GERMAN,
+    LI_ENGLISH,
+    LI_FRENCH,
+    LI_ITALIAN,
+    LI_SPANISH,
+    LI_JAPANESE
+};
+
 static inline int LanguageIndex_Guarded(int languageIndex);
 static inline BOOL ValidLanguage(int species, int languageIndex);
 static String *LoadMessage(int bankID, int entryID, enum HeapID heapID);
@@ -39,6 +50,9 @@ void PokedexText_Free(String *string)
 
 int PokedexText_ForeignLanguage(int languageIndex)
 {
+    if (RomLanguage_IsGerman()) {
+        return PokedexLanguage_IndexToLanguage(messageBankLanguageOrderGerman[languageIndex + 1]);
+    }
     return PokedexLanguage_IndexToLanguage(messageBankLanguageOrder[languageIndex + 1]);
 }
 
@@ -169,5 +183,5 @@ static void GetLanguageIndex(int species, int language, int *dexNum, int *langua
 static inline int LanguageIndex_Guarded(int languageIndex)
 {
     GF_ASSERT(languageIndex < NUM_LANGUAGES);
-    return (languageIndex == LI_ENGLISH) ? NUM_LANGUAGES : languageIndex;
+    return (languageIndex == (RomLanguage_IsGerman() ? LI_GERMAN : LI_ENGLISH)) ? NUM_LANGUAGES : languageIndex;
 }

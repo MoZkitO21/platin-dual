@@ -1,6 +1,7 @@
 // Tables and instructions of ROM hacks; see include/port/rom_patches.h
 #include "port/rom_patches.h"
 #include "port/randomizer.h"
+#include "port/rom_language.h"
 
 #include <nitro.h>
 #include <stdio.h>
@@ -362,6 +363,12 @@ void RomPatches_Apply(void)
         return;
     }
     sInfo.applied = TRUE;
+    if (!RomLanguage_IsUS()) {
+        // Another region's code: its tables are elsewhere and the same as the built-in ones
+        free(sArm9.data);
+        sArm9.data = NULL;
+        return;
+    }
 
     ApplyTables(&sInfo);
     ApplyInstructions(&sInfo);
@@ -432,6 +439,13 @@ void RomPatches_DescribeRom(const char *dir, char *name, int nameSize)
 {
     char path[1024];
     u8 pool[16];
+    char code[4];
+
+    snprintf(path, sizeof(path), "%s/header.bin", dir);
+    if (ReadFileAt(path, 0x0C, code, sizeof(code)) && memcmp(code, "CPUD", 4) == 0) {
+        snprintf(name, nameSize, "Pokemon Platin (deutsch)");
+        return;
+    }
 
     // Renegade Platinum moves the battle type chart out of the battle overlay
     snprintf(path, sizeof(path), "%s/overlay9/overlay9_16.bin", dir);

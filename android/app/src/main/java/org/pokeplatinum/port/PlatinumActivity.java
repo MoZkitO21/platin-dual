@@ -14,8 +14,10 @@ import android.provider.Settings;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Display;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
@@ -88,16 +90,54 @@ public class PlatinumActivity extends SDLActivity {
         }
     }
 
+    // A Presentation isn't hidden with its activity: it is closed when the player leaves the
+    // game, or its last picture would stay over the launcher on the lower panel
     @Override
-    protected void onPause() {
+    protected void onStop() {
         if (secondaryScreen != null) {
             secondaryScreen.hide();
         }
-        super.onPause();
+        super.onStop();
+    }
+
+    /**
+     * The game's window and the lower panel's are one game: SDL hears that the focus is
+     * gone only when neither has it. One loses it before the other gets it, so a loss is
+     * looked at a moment later.
+     */
+    private boolean focusTold;
+    private final Runnable focusCheck = this::tellFocus;
+
+    private boolean anyFocus() {
+        return hasWindowFocus() || (secondaryScreen != null && secondaryScreen.focused());
+    }
+
+    private void tellFocus() {
+        boolean focus = anyFocus();
+        if (focus != focusTold) {
+            focusTold = focus;
+            super.onWindowFocusChanged(focus);
+        }
+    }
+
+    void focusMoved() {
+        View decor = getWindow().getDecorView();
+        decor.removeCallbacks(focusCheck);
+        if (anyFocus()) {
+            tellFocus();
+        } else {
+            decor.postDelayed(focusCheck, 150);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        focusMoved();
     }
 
     @Override
     protected void onDestroy() {
+        getWindow().getDecorView().removeCallbacks(focusCheck);
         if (secondaryScreen != null) {
             secondaryScreen.release();
             secondaryScreen = null;
@@ -235,7 +275,7 @@ public class PlatinumActivity extends SDLActivity {
                 read += count;
             }
             return read == header.length
-                && new String(header, 12, 4, java.nio.charset.StandardCharsets.US_ASCII).equals(folderGameCode);
+                && new String(header, 12, 4, java.nio.charset.StandardCharsets.US_ASCII).matches(folderGameCode.replace(',', '|'));
         } catch (IOException | RuntimeException e) {
             return false;
         }
@@ -588,6 +628,7 @@ public class PlatinumActivity extends SDLActivity {
             nativeDocumentPicked(null);
             return;
         }
+        Toast.makeText(this, R.string.reading_file, Toast.LENGTH_LONG).show();
         new Thread(() -> {
             File dir = new File(dataDirectory(), "imports");
             //noinspection ResultOfMethodCallIgnored
@@ -664,7 +705,8 @@ public class PlatinumActivity extends SDLActivity {
             return;
         }
 
-        // Copy off the UI thread: a Platinum ROM is 128 MB
+        Toast.makeText(this, R.string.reading_file, Toast.LENGTH_LONG).show();
+        // Copy off the UI thread: a Platinum ROM is 128 MB, White 2's 512
         new Thread(() -> {
             File target = new File(dataDirectory(), "import.nds");
             try (InputStream in = getContentResolver().openInputStream(uri);

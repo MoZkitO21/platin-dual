@@ -20,6 +20,7 @@
 #include "text.h"
 #include "touch_screen.h"
 #include "trainer_info.h"
+#include "global/pm_version.h"
 
 __attribute__((aligned(4))) static const u16 Unk_ov113_02260D6C[][2] = {
     { 0x4210, 0x6f7b },

@@ -34,6 +34,7 @@
 #include "trainer_info.h"
 #include "unk_02049D08.h"
 #include "wifi_battle_tower_save.h"
+#include "global/pm_version.h"
 
 static BOOL sub_0204B470(BattleTower *battleTower, FrontierTrainerBase *trainerData, u16 partnerBattleTowerID, FrontierPokemon *param3, u8 partySize, u16 *param5, u16 *param6, BattleTowerPartnerData *param7, enum HeapID heapID);
 static void *sub_0204B630(u16 param0, int param1);

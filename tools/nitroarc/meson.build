@@ -6,7 +6,7 @@ nitroarc_cflags = [
 
 build_target = get_option('build_target')
 
-if (build_target != 'win64')
+if (build_target != 'win64' and build_machine.system() == 'linux')
 	nitroarc_cflags += [
 	    '-Wall',
 	    '-Wextra',
@@ -33,10 +33,10 @@ nitroarc_dep = declare_dependency(
     ),
 )
 
-if (build_target == 'win64')
-shlwapi_lib = meson.get_compiler('c').find_library('shlwapi')
+if (build_target == 'win64' or build_machine.system() != 'linux')
+shlwapi_lib = meson.get_compiler('c', native: true).find_library('shlwapi')
 
-shlwapi_dep = declare_dependency(dependencies: [shlwapi_lib])
+shlwapi_dep = declare_dependency(link_args: ['-lshlwapi'])
 
 nitroarc_cflags += [ '-w' ]
 

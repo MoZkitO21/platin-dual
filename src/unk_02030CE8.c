@@ -13,6 +13,7 @@
 #include "savedata.h"
 #include "trainer_info.h"
 #include "wifi_history_save_data.h"
+#include "global/pm_version.h"
 
 static void sub_02030DD0(SaveData *saveData, WorldExchangeTrainer *param1);
 

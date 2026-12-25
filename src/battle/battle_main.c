@@ -90,8 +90,16 @@
 
 #include "res/text/bank/battle_strings.h"
 
+// The color of the pixels around the message box's frame
+#ifdef SDK_PORT
+#define MESSAGE_BOX_RIM 0 // transparent: the scene goes on behind them
+#else
+#define MESSAGE_BOX_RIM 10 // black
+#endif
+
 #ifdef SDK_PORT
 #include "port/gear_data.h"
+#include "port/battle_backdrop.h"
 #endif
 
 FS_EXTERN_OVERLAY(overlay10);
@@ -376,6 +384,7 @@ void BattleSystem_ExitSubMenu(BattleSystem *battleSys)
 
 void BattleSystem_HideBattleScreen(BattleSystem *battleSys)
 {
+    BattleBackdrop_Hide();
     Window_Remove(&battleSys->windows[0]);
     GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG0, FALSE);
     GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG1, FALSE);
@@ -446,7 +455,8 @@ void BattleSystem_SetupBattleScreen(BattleSystem *battleSys)
 
     int frame = BattleSystem_GetOptionsFrame(battleSys);
 
-    ReplaceTransparentTiles(battleSys->bgConfig, 1, 1, 10, frame, HEAP_ID_BATTLE);
+    ReplaceTransparentTiles(battleSys->bgConfig, 1, 1, MESSAGE_BOX_RIM, frame, HEAP_ID_BATTLE);
+    BattleBackdrop_Show();
     Graphics_LoadTilesToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 3 + battleSys->background, battleSys->bgConfig, BG_LAYER_MAIN_3, 0, 0, 1, HEAP_ID_BATTLE);
     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 172 + battleSys->background * 3 + BattleSystem_GetBackgroundTimeOffset(battleSys), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, 0, PLTT_DEST(0));
     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_WINFRAME, GetMessageBoxPaletteNARCMember(frame), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(10));
@@ -614,7 +624,11 @@ static void BattleMain_InitGraphics(ApplicationManager *appMan)
     PaletteData_FillBufferRange(battleSys->paletteData, PLTTBUF_MAIN_BG, PLTTSEL_BOTH, sBackgroundColors[battleSys->background][offset], 0xC * 16, 0xC * 16 + 4 * 16);
     PaletteData_FillBufferRange(battleSys->paletteData, PLTTBUF_MAIN_OBJ, PLTTSEL_BOTH, sBackgroundColors[battleSys->background][offset], 0, ((16 - 2) * 16) - 1);
 
+#ifndef SDK_PORT
+    // The port shows the message box in its own colors as it flies in: on a wide screen the
+    // black box of the original looks like a hole in the scene
     PaletteData_FillBufferRange(battleSys->paletteData, PLTTBUF_MAIN_BG, PLTTSEL_FADED, 0, 10 * 16, 10 * 16 + 2 * 16);
+#endif
     PaletteData_FillBufferRange(battleSys->paletteData, PLTTBUF_SUB_BG, PLTTSEL_FADED, 0, 0, 255);
     PaletteData_FillBufferRange(battleSys->paletteData, PLTTBUF_SUB_OBJ, PLTTSEL_FADED, 0xFFFF, 0, 255);
 
@@ -903,7 +917,8 @@ static void BattleMain_InitBattleGraphics(BattleSystem *battleSys, BgConfig *bgC
 
     int frame = BattleSystem_GetOptionsFrame(battleSys);
 
-    ReplaceTransparentTiles(bgConfig, 1, 1, 10, frame, HEAP_ID_BATTLE);
+    ReplaceTransparentTiles(bgConfig, 1, 1, MESSAGE_BOX_RIM, frame, HEAP_ID_BATTLE);
+    BattleBackdrop_Show();
     Graphics_LoadTilesToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 3 + battleSys->background, bgConfig, BG_LAYER_MAIN_3, 0, 0, 1, HEAP_ID_BATTLE);
     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 172 + battleSys->background * 3 + BattleSystem_GetBackgroundTimeOffset(battleSys), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, 0, PLTT_DEST(0));
     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_WINFRAME, GetMessageBoxPaletteNARCMember(frame), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(10));
@@ -943,6 +958,7 @@ static void BattleMain_InitTerrains(BattleSystem *battleSys)
 
 static void BattleMain_FreeBgLayers(BgConfig *bgConfig)
 {
+    BattleBackdrop_Hide();
     GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG0, FALSE);
     GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG1, FALSE);
     Bg_FreeTilemapBuffer(bgConfig, BG_LAYER_MAIN_1);
@@ -1064,6 +1080,7 @@ static void BattleSys_New(BattleSystem *battleSys, FieldBattleDTO *dto)
     battleSys->background = dto->background;
     battleSys->mapHeader = dto->mapLabelTextID;
     battleSys->time = dto->timeOfDay;
+    BattleBackdrop_Choose(dto->mapHeaderID, dto->background, dto->terrain, dto->timeOfDay);
     battleSys->rulesetMask = dto->rulesetMask;
     battleSys->visitedContestHall = dto->visitedContestHall;
     battleSys->metBebe = dto->metBebe;

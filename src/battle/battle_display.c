@@ -1,6 +1,7 @@
 #include "battle/battle_display.h"
 
 #ifdef SDK_PORT
+#include "port/battle_backdrop.h"
 #include "port/gear_data.h"
 #endif
 
@@ -5420,6 +5421,9 @@ static void SysTask_SetupUI(SysTask *task, void *data)
     case 0:
         ParticleEffectTemplate particleEffectTemplate;
 
+#ifdef SDK_PORT
+        BattleBackdrop_SetOpening(TRUE, terrain);
+#endif
         uiSetupTaskData->animContext = ov12_02237EFC(HEAP_ID_BATTLE, NULL);
 
         particleEffectTemplate.resourceID = sTerrainFlashAnimIDs[terrain];
@@ -5487,7 +5491,9 @@ static void SysTask_SetupUI(SysTask *task, void *data)
         }
 
         if (uiSetupTaskData->frameCount >= 50) {
+#ifndef SDK_PORT // the message box has its colors from the start (battle_main.c)
             PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F, 0xC00, 0, 16, 0, 0);
+#endif
             uiSetupTaskData->step++;
         }
         break;
@@ -5498,6 +5504,9 @@ static void SysTask_SetupUI(SysTask *task, void *data)
         }
         break;
     case 3:
+#ifdef SDK_PORT
+        BattleBackdrop_SetOpening(FALSE, terrain);
+#endif
         sub_02015738(BattleSystem_GetPaletteAnimator(uiSetupTaskData->battleSys), 0);
         Heap_Free(data);
         SysTask_Done(task);

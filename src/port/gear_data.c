@@ -133,10 +133,13 @@ void Gear_TextToAscii(const u16 *chars, int maxLen, char *out, int outSize)
             }
             continue;
         }
-        char c = 0;
-        CharCode_ToAsciiString((charcode_t *)&chars[i], &c, 1);
-        if (c != 0) {
-            out[pos++] = c;
+        char utf8[2];
+        int bytes = CharCode_ToUtf8(chars[i], utf8);
+        if (pos + bytes > outSize - 1) {
+            break;
+        }
+        for (int j = 0; j < bytes; j++) {
+            out[pos++] = utf8[j];
         }
     }
     out[pos] = '\0';
@@ -182,7 +185,13 @@ static void TitleCase(char *name)
 {
     BOOL wordStart = TRUE;
     for (char *c = name; *c != '\0'; c++) {
-        if (*c >= 'A' && *c <= 'Z') {
+        if ((u8)*c == 0xC3 && c[1] != '\0') { // an accented letter (UTF-8)
+            c++;
+            if (!wordStart && (u8)*c <= 0x9E && (u8)*c != 0x97) {
+                *c = (char)((u8)*c + 0x20);
+            }
+            wordStart = FALSE;
+        } else if (*c >= 'A' && *c <= 'Z') {
             if (!wordStart) {
                 *c = *c - 'A' + 'a';
             }

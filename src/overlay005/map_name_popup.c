@@ -204,6 +204,12 @@ MapNamePopUp *MapNamePopUp_Create(BgConfig *bgConfig)
 
 void MapNamePopUp_Destroy(MapNamePopUp *mapPopUp)
 {
+#ifdef SDK_PORT
+    // Still sliding: its task must not outlive it
+    if (mapPopUp->task != NULL) {
+        SysTask_Done(mapPopUp->task);
+    }
+#endif
     MessageLoader_Free(mapPopUp->msgLoader);
     Window_Remove(&mapPopUp->window);
     String_Free(mapPopUp->string);

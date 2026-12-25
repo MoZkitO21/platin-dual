@@ -44,6 +44,7 @@
 #include "yes_no_touch_menu.h"
 
 #include "res/text/bank/rowan_intro.h"
+#include "global/pm_version.h"
 
 #ifdef SDK_PORT
 #include "port/rom_patches.h"

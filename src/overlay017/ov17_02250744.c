@@ -35,6 +35,7 @@
 #include "unk_02094EDC.h"
 
 #include "res/text/bank/contest_results.h"
+#include "global/pm_version.h"
 
 enum ContestAnnouncerMessageFormatting {
     CONTEST_ANNOUNCER_MESSAGE_FORMATTING_NONE,

@@ -28,6 +28,7 @@
 #include "res/text/bank/country_names.h"
 #include "res/text/bank/greetings.h"
 #include "res/text/bank/union_room_sentences.h"
+#include "global/pm_version.h"
 
 UnkStruct_02030A80 *sub_02030A80(enum HeapID heapID)
 {

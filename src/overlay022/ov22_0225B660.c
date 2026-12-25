@@ -32,6 +32,7 @@
 #include "unk_0202419C.h"
 #include "unk_020298BC.h"
 #include "unk_02094EDC.h"
+#include "global/pm_version.h"
 
 typedef struct {
     const DressUpPhoto *photo;

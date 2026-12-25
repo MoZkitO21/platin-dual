@@ -60,6 +60,7 @@
 #include "unk_02094EDC.h"
 #include "unk_02095AF0.h"
 #include "vars_flags.h"
+#include "global/pm_version.h"
 
 FS_EXTERN_OVERLAY(overlay17);
 FS_EXTERN_OVERLAY(overlay22);

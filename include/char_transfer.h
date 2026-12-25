@@ -46,6 +46,11 @@ BOOL CharTransfer_HasTask(int resourceID);
 void CharTransfer_ReplaceCharData(int resourceID, NNSG2dCharacterData *data);
 void CharTransfer_ResetTask(int resourceID);
 void CharTransfer_ResetAllTasks(void);
+
+// Main screen object VRAM taken by a resource / by the graphics that start at an address
+BOOL CharTransfer_PortGetRange(int resourceID, u32 *start, u32 *size);
+BOOL CharTransfer_PortGetSize(u32 start, u32 *size);
+
 NNSG2dImageProxy *CharTransfer_GetImageProxy(int resourceID);
 NNSG2dImageProxy *CharTransfer_ResizeTaskRange(int resourceID, u32 size);
 NNSG2dImageProxy *CharTransfer_CopyTask(const NNSG2dImageProxy *imageProxy);

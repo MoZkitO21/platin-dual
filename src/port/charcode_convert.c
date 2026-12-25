@@ -519,13 +519,33 @@ void CharCode_ToAsciiString(charcode_t * charcodeString, char * cString, int len
     }
 }
 
+int CharCode_ToUtf8(charcode_t code, char * out)
+{
+    // The accented letters are in Latin-1's order (U+00C0 to U+00FF)
+    if (code >= CHAR_A_GRAVE && code < CHAR_A_GRAVE + 64) {
+        out[0] = (char)0xC3;
+        out[1] = (char)(0x80 + (code - CHAR_A_GRAVE));
+        return 2;
+    }
+    char c = 0;
+    CharCode_ToAsciiString(&code, &c, 1);
+    if (c == 0) {
+        return 0;
+    }
+    out[0] = c;
+    return 1;
+}
+
 int CharCode_FromAscii(const char * text, charcode_t * out, int max)
 {
     int len = 0;
     for (; *text != '\0' && len < max - 1; text++) {
         const char c = *text;
         charcode_t code;
-        if (c >= 'A' && c <= 'Z') {
+        if ((u8)c == 0xC3 && ((u8)text[1] & 0xC0) == 0x80) { // UTF-8, U+00C0 to U+00FF
+            text++;
+            code = CHAR_A_GRAVE + ((u8)*text - 0x80);
+        } else if (c >= 'A' && c <= 'Z') {
             code = CHAR_A + (c - 'A');
         } else if (c >= 'a' && c <= 'z') {
             code = CHAR_a + (c - 'a');

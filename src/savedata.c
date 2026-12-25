@@ -21,6 +21,7 @@
 #ifdef SDK_PORT
 #include "port/save_migrate_v1.h"
 #include "port/save_slots.h"
+#include <simulator/sim_backup.h>
 #include "port/save_sync.h"
 #endif
 
@@ -1428,7 +1429,11 @@ static BOOL SaveData_CardSave_Main(s32 lockID, BOOL lockFlag, BOOL *result)
 
         switch (CARD_GetResultCode()) {
         case CARD_RESULT_SUCCESS:
+#ifdef SDK_PORT
+            *result = SIM_Backup_LastWriteOk();
+#else
             *result = TRUE;
+#endif
             break;
         default:
             GF_ASSERT(FALSE);

@@ -30,6 +30,7 @@
 
 #include "res/graphics/berry_tag/berry_tag.naix"
 #include "res/text/bank/berry_tags.h"
+#include "port/rom_language.h"
 
 enum {
     BERRY_TAG_STATE_WAIT_LOADING = 0,
@@ -688,7 +689,9 @@ static void BerryTag_PrintSize(BerryTag *berryTag)
     Window_FillTilemap(window, 0);
 
     u32 size = BerryData_GetAttribute(berryTag->berryData, BERRYATTR_SIZE);
-    size = ((size * 1000) / 254 + 5) / 10;
+    if (!RomLanguage_IsGerman()) {
+        size = ((size * 1000) / 254 + 5) / 10;
+    }
     String *formatString = MessageLoader_GetNewString(berryTag->messageLoader, BerryTag_Text_Size);
     String *string = String_Init(32, HEAP_ID_BERRY_TAG);
 

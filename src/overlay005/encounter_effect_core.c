@@ -20,6 +20,10 @@
 #include "overlay005/struct_ov5_021E52A8_sub1.h"
 #include "overlay005/struct_ov5_021E52A8_sub2.h"
 
+#ifdef SDK_PORT
+#include "port/widescreen.h"
+#endif
+
 #include "bg_window.h"
 #include "brightness_controller.h"
 #include "camera.h"
@@ -2828,7 +2832,23 @@ typedef struct {
     u32 unk_368;
     s32 unk_36C;
     s32 unk_370;
+#ifdef SDK_PORT
+    Sprite *sides[2]; // the banner's halves again, behind them and further out
+#endif
 } UnkStruct_ov5_021E5890;
+
+#ifdef SDK_PORT
+// The banner's halves are 192 pixels wide and end 24 pixels past the DS screen's edges, not
+// quite at the wide screen's: it goes on there with the halves' outer 64 pixels again
+static void EliteFourBanner_PlaceSides(UnkStruct_ov5_021E5890 *effect)
+{
+    for (int i = 0; i < 2; i++) {
+        VecFx32 position = *Sprite_GetPosition(effect->unk_2CC[2 + i]);
+        position.x += (i == 0 ? -64 : 64) * FX32_ONE;
+        Sprite_SetPosition(effect->sides[i], &position);
+    }
+}
+#endif
 
 static void ov5_021E5128(UnkStruct_ov5_021E5128 *param0, UnkStruct_ov5_021DE47C *param1, UnkStruct_ov5_021DE5A4 *param2, fx32 param3, fx32 param4, u32 param5)
 {
@@ -2926,6 +2946,12 @@ static BOOL EncounterEffect_GymLeader(EncounterEffect *encEffect, enum HeapID he
     int v5;
     int v6;
     String *trainerName;
+#ifdef SDK_PORT
+    // The banner goes over the whole wide screen, and the leader to its end
+    const int margin = Widescreen_Margin();
+#else
+    const int margin = 0;
+#endif
 
     switch (encEffect->state) {
     case 0:
@@ -2951,7 +2977,7 @@ static BOOL EncounterEffect_GymLeader(EncounterEffect *encEffect, enum HeapID he
             encEffect->narc, &leaderEncEffect->unk_44, &leaderEncEffect->unk_1E4[1], 51, 1, 52, 53, 54, 600000 + 1);
 
         leaderEncEffect->mugshotSprite = ov5_021DE62C(
-            &leaderEncEffect->unk_44, &leaderEncEffect->unk_1E4[0], 272 * FX32_ONE, 66 * FX32_ONE, 0, 0);
+            &leaderEncEffect->unk_44, &leaderEncEffect->unk_1E4[0], (272 + margin) * FX32_ONE, 66 * FX32_ONE, 0, 0);
         Sprite_SetDrawFlag(leaderEncEffect->mugshotSprite, FALSE);
         ov5_021E5128(&leaderEncEffect->unk_250, &leaderEncEffect->unk_44, &leaderEncEffect->unk_1E4[1], FX32_CONST(72), FX32_CONST(74), heapID);
 
@@ -3020,7 +3046,7 @@ static BOOL EncounterEffect_GymLeader(EncounterEffect *encEffect, enum HeapID he
 
     case 6:
 
-        QuadraticInterpolationTaskFX32_Init(&leaderEncEffect->unk_00, 272 * FX32_ONE, param->endX, -64 * FX32_ONE, 4);
+        QuadraticInterpolationTaskFX32_Init(&leaderEncEffect->unk_00, (272 + margin) * FX32_ONE, param->endX + margin * FX32_ONE, -64 * FX32_ONE, 4);
         Sprite_SetDrawFlag(leaderEncEffect->mugshotSprite, TRUE);
         Sprite_SetExplicitPriority(leaderEncEffect->mugshotSprite, 0);
 
@@ -3309,6 +3335,15 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
 
         ov5_021E5128(&v0->unk_2F4, &v0->unk_5C, &v0->unk_1FC[3], FX32_CONST(128), FX32_CONST(96), heapID);
 
+#ifdef SDK_PORT
+        for (v5 = 0; v5 < 2; v5++) {
+            v0->sides[v5] = ov5_021DE62C(&v0->unk_5C, &v0->unk_1FC[2], 0, 0, 0, 0);
+            Sprite_SetDrawFlag(v0->sides[v5], FALSE);
+            Sprite_SetAnim(v0->sides[v5], v5);
+            Sprite_SetExplicitPriority(v0->sides[v5], 1);
+        }
+#endif
+
         ov5_021DEFA0(encEffect->fieldSystem);
 
         encEffect->state++;
@@ -3362,8 +3397,15 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
         v3.y += (4 * FX32_ONE);
         v3.x += (-16 * FX32_ONE);
         Sprite_SetPosition(v0->unk_2CC[3], &v3);
+#ifdef SDK_PORT
+    EliteFourBanner_PlaceSides(v0);
+#endif
         Sprite_SetDrawFlag(v0->unk_2CC[1], TRUE);
         Sprite_SetDrawFlag(v0->unk_2CC[3], TRUE);
+#ifdef SDK_PORT
+        Sprite_SetDrawFlag(v0->sides[0], Widescreen_Margin() > 0);
+        Sprite_SetDrawFlag(v0->sides[1], Widescreen_Margin() > 0);
+#endif
 
         {
             String *v9;
@@ -3415,6 +3457,9 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
         v3.y += (4 * FX32_ONE);
         v3.x += (-16 * FX32_ONE);
         Sprite_SetPosition(v0->unk_2CC[3], &v3);
+#ifdef SDK_PORT
+    EliteFourBanner_PlaceSides(v0);
+#endif
 
         if (v1 == 1) {
             encEffect->state++;
@@ -3450,6 +3495,12 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
             Sprite_SetAnimSpeed(v0->unk_2CC[2], FX32_ONE * 2);
             Sprite_SetAnimateFlag(v0->unk_2CC[3], 1);
             Sprite_SetAnimSpeed(v0->unk_2CC[3], FX32_ONE * 2);
+#ifdef SDK_PORT
+            for (v5 = 0; v5 < 2; v5++) {
+                Sprite_SetAnimateFlag(v0->sides[v5], 1);
+                Sprite_SetAnimSpeed(v0->sides[v5], FX32_ONE * 2);
+            }
+#endif
 
             ov5_021DF0CC(encEffect->narc, 108);
 
@@ -3534,6 +3585,9 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
         v3.y += (4 * FX32_ONE);
         v3.x += (-16 * FX32_ONE);
         Sprite_SetPosition(v0->unk_2CC[3], &v3);
+#ifdef SDK_PORT
+    EliteFourBanner_PlaceSides(v0);
+#endif
 
         if (v1) {
             encEffect->state++;
@@ -3565,6 +3619,9 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
         v3.y += (4 * FX32_ONE);
         v3.x += (-16 * FX32_ONE);
         Sprite_SetPosition(v0->unk_2CC[3], &v3);
+#ifdef SDK_PORT
+    EliteFourBanner_PlaceSides(v0);
+#endif
 
         if (IsScreenFadeDone()) {
             encEffect->state++;
@@ -3586,6 +3643,10 @@ static BOOL EncounterEffect_EliteFourChampion(EncounterEffect *encEffect, enum H
         for (v5 = 0; v5 < 4; v5++) {
             Sprite_Delete(v0->unk_2CC[v5]);
         }
+#ifdef SDK_PORT
+        Sprite_Delete(v0->sides[0]);
+        Sprite_Delete(v0->sides[1]);
+#endif
 
         for (v5 = 0; v5 < 4; v5++) {
             ov5_021DE5A4(&v0->unk_5C, &v0->unk_1FC[v5]);

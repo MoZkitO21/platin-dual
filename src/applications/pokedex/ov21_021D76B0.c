@@ -35,6 +35,7 @@
 
 #include "res/graphics/pokedex/zukan.naix"
 #include "res/text/bank/pokedex.h"
+#include "port/rom_language.h"
 
 typedef struct {
     int unk_00[7];
@@ -332,7 +333,7 @@ static int ov21_021D7950(void *graphics, PokedexGraphicsManager *graphicsMan, co
     ov21_021D144C(v3->unk_1C, v0->unk_00[4]);
     ov21_021D84A8(v3->unk_00[0], v3->unk_0C[0], -14, 3, 5);
     ov21_021D84A8(v3->unk_00[1], v3->unk_0C[1], -14, 3, 5);
-    ov21_021D84A8(v3->unk_00[2], v3->unk_0C[2], -14, 2, 5);
+    ov21_021D84A8(v3->unk_00[2], v3->unk_0C[2], RomLanguage_IsGerman() ? -26 : -14, 2, 5);
 
     if (v0->unk_1C->unk_20 == 0) {
         ov21_021D8354(v3, v2, CalcRadialAngle(524, v1->unk_0C), v1->unk_1C);
@@ -721,6 +722,9 @@ static void ov21_021D8018(UnkStruct_ov21_021D7C64 *param0, PokedexGraphicData **
 
     displayBox.window = v0;
     displayBox.sprite = param0->unk_00[2];
+    if (RomLanguage_IsGerman()) {
+        displayBox.y = -26;
+    }
     param0->unk_0C[2] = PokedexTextManager_NextTextData(&displayBox);
 
     sub_02012A60(param0->unk_0C[2]->fontOAM, v4 + 2);

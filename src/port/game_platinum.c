@@ -157,7 +157,10 @@ BOOL PortGame_Save_GetSummary(SaveData *saveData, PortSaveSummary *out)
         nameLen++;
     }
     memset(out, 0, sizeof(*out));
-    CharCode_ToAsciiString(nameCopy, out->name, nameLen);
+    int namePos = 0;
+    for (int i = 0; i < nameLen && namePos < (int)sizeof(out->name) - 2; i++) {
+        namePos += CharCode_ToUtf8(nameCopy[i], &out->name[namePos]);
+    }
 
     out->hours = PlayTime_GetHours(playTime);
     out->minutes = PlayTime_GetMinutes(playTime);

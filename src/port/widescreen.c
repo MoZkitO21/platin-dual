@@ -10,6 +10,7 @@
 #include "field/field_system.h"
 #include "field/field_system_sub2_t.h"
 #include "overlay005/ov5_021D5EB8.h"
+#include "port/battle_backdrop.h"
 #include "port/debug_field.h"
 #include "port/gear_data.h"
 
@@ -18,6 +19,18 @@
 // The field camera's projection as last computed, and its widening
 static const Camera *sFieldCamera = NULL;
 static float sFieldRatio = 1.0f;
+
+static u32 sCutIn = 0;
+
+void Widescreen_SetCutIn(u32 flags)
+{
+    sCutIn = flags;
+}
+
+int Widescreen_Margin(void)
+{
+    return SIM_IsWidescreenActive() ? (int)((SIM_WidescreenRatio() - 1.0f) * HW_LCD_WIDTH / 2.0f + 0.5f) : 0;
+}
 
 // The field map is running with no sub-screen open (its camera exists then)
 static FieldSystem *ShownFieldSystem(void)
@@ -49,11 +62,28 @@ static BOOL ClearWeather(FieldSystem *fieldSystem)
 
 void Widescreen_Update(void)
 {
-    // Battles stay 4:3 with black bars: the backdrop is a 256-pixel picture and the bases,
+    // Battles with a painted background are wide: the 3D (the Pokemon) keeps its place in the
+    // middle, the background fills the screen and the HP boxes go to its edges
+    BattleBackdrop_Update();
+    if (Gear_ActiveBattleSystem() != NULL && BattleBackdrop_IsShown()) {
+        SIM_SetWidescreenSceneOptions(TRUE, 0);
+        SIM_SetWideSprites(TRUE);
+        SIM_SetWidescreenScene(TRUE);
+        return;
+    }
+
+    // Other battles stay 4:3 with black bars: the backdrop is a 256-pixel picture and the bases,
     // HP boxes and text box are placed for 256 pixels, so the sides had nothing real to show
     // (they repeated the backdrop's tiles and cut the bases off at the 4:3 edges)
     FieldSystem *fieldSystem = ShownFieldSystem();
-    SIM_SetWidescreenSceneOptions(FALSE, 0);
+    if (fieldSystem == NULL) {
+        sCutIn = 0;
+    }
+    SIM_SetWideSprites((sCutIn & WIDESCREEN_CUT_IN_SPRITES) ? SIM_WIDE_SPRITES_ALL
+            : (sCutIn & WIDESCREEN_CUT_IN_SPRITES_SPREAD)   ? SIM_WIDE_SPRITES_SPREAD
+                                                            : FALSE);
+    SIM_SetWideStretchLayers((sCutIn & WIDESCREEN_CUT_IN_BG3_STRETCHED) ? 1 << 3 : 0);
+    SIM_SetWidescreenSceneOptions(FALSE, (sCutIn & WIDESCREEN_CUT_IN_BG3) ? 1 << 3 : 0);
     SIM_SetWidescreenScene(Gear_ActiveBattleSystem() == NULL && fieldSystem != NULL && ClearWeather(fieldSystem));
 }
 

@@ -221,6 +221,14 @@ static void TitleCase(char *text)
 {
     BOOL start = TRUE;
     for (char *c = text; *c != '\0'; c++) {
+        if ((u8)*c == 0xC3 && c[1] != '\0') { // an accented letter (UTF-8)
+            c++;
+            if (!start && (u8)*c <= 0x9E && (u8)*c != 0x97) {
+                *c = (char)((u8)*c + 0x20);
+            }
+            start = FALSE;
+            continue;
+        }
         if (*c >= 'A' && *c <= 'Z' && !start) {
             *c = (char)(*c - 'A' + 'a');
         }
@@ -310,12 +318,7 @@ static void LoadNames(const Narc *msg, int bank, Names *out, BOOL titleCase)
             if (c >= 0x1E0) {
                 continue; // formatting
             }
-            char ascii = 0;
-            charcode_t code = c;
-            CharCode_ToAsciiString(&code, &ascii, 1);
-            if (ascii != 0) {
-                out->names[i][pos++] = ascii;
-            }
+            pos += CharCode_ToUtf8(c, &out->names[i][pos]);
         }
         out->names[i][pos] = '\0';
         if (titleCase) {

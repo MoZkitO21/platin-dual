@@ -14,6 +14,7 @@
 #include "save_player.h"
 #include "trainer_info.h"
 #include "unk_0202E2CC.h"
+#include "global/pm_version.h"
 
 static void TVEpisode_Clear(TVEpisode *episode)
 {

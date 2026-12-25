@@ -335,6 +335,21 @@ void FieldMenuManager_ShowListMenuWithCursorPosition(FieldMenuManager *menuManag
 
     menuWidth = PixelToTiles(menuWidth);
 
+#ifdef SDK_PORT
+    // The German game's scripts anchor these menus too
+    if (menuManager->anchorRight) {
+        menuManager->anchorX -= menuWidth;
+    }
+
+    if (menuManager->anchorBottom) {
+        if (menuManager->optionsCount > LIST_MENU_MAX_DISPLAY) {
+            menuManager->anchorY -= LIST_MENU_MAX_DISPLAY * GLYPH_ROW_TILES_HEIGHT;
+        } else {
+            menuManager->anchorY -= menuManager->optionsCount * GLYPH_ROW_TILES_HEIGHT;
+        }
+    }
+#endif
+
     if (menuManager->optionsCount > LIST_MENU_MAX_DISPLAY) {
         Window_Add(menuManager->fieldSystem->bgConfig, &menuManager->menuWindow, BG_LAYER_MAIN_3, menuManager->anchorX, menuManager->anchorY, menuWidth, LIST_MENU_MAX_DISPLAY * GLYPH_ROW_TILES_HEIGHT, 13, (1 + (10 * 4)) + (10 * 2));
     } else {
@@ -699,8 +714,15 @@ static void FieldMenuManager_SetupMultiColumnMenu(FieldMenuManager *menuManager,
 Window *FieldMenu_CreateMoneyWindow(FieldSystem *fieldSystem, u8 tilemapTop, u8 tilemapLeft)
 {
     Window *window = Window_New(HEAP_ID_FIELD1, 1);
+    u8 width = MONEY_WINDOW_WIDTH;
+#ifdef SDK_PORT
+    // Scripts of other regions' games place it further right
+    if (tilemapTop + width > 31 && tilemapTop < 31) {
+        width = 31 - tilemapTop;
+    }
+#endif
 
-    Window_Add(fieldSystem->bgConfig, window, BG_LAYER_MAIN_3, tilemapTop, tilemapLeft, MONEY_WINDOW_WIDTH, MONEY_WINDOW_HEIGHT, 13, 1);
+    Window_Add(fieldSystem->bgConfig, window, BG_LAYER_MAIN_3, tilemapTop, tilemapLeft, width, MONEY_WINDOW_HEIGHT, 13, 1);
     LoadStandardWindowGraphics(fieldSystem->bgConfig, BG_LAYER_MAIN_3, BASE_TILE_STANDARD_WINDOW_FRAME, 11, STANDARD_WINDOW_SYSTEM, HEAP_ID_FIELD1);
     Window_DrawStandardFrame(window, TRUE, BASE_TILE_STANDARD_WINDOW_FRAME, 11);
     Window_FillTilemap(window, 15);
@@ -725,7 +747,9 @@ void FieldMenu_DeleteMoneyWindow(Window *window)
 
 void FieldMenu_PrintMoneyToWindow(FieldSystem *fieldSystem, Window *window)
 {
-    Window_FillRectWithColor(window, 15, 0, GLYPH_ROW_HEIGHT, MONEY_WINDOW_WIDTH * TILE_WIDTH_PIXELS, MONEY_WINDOW_HEIGHT * TILE_WIDTH_PIXELS - GLYPH_ROW_HEIGHT);
+    u32 windowWidth = Window_GetWidth(window) * TILE_WIDTH_PIXELS;
+
+    Window_FillRectWithColor(window, 15, 0, GLYPH_ROW_HEIGHT, windowWidth, MONEY_WINDOW_HEIGHT * TILE_WIDTH_PIXELS - GLYPH_ROW_HEIGHT);
 
     MessageLoader *messageLoader = MessageLoader_Init(MSG_LOADER_PRELOAD_ENTIRE_BANK, NARC_INDEX_MSGDATA__PL_MSG, TEXT_BANK_UNK_0543, HEAP_ID_FIELD1);
     StringTemplate *stringTemplate = StringTemplate_Default(HEAP_ID_FIELD1);
@@ -736,7 +760,7 @@ void FieldMenu_PrintMoneyToWindow(FieldSystem *fieldSystem, Window *window)
     StringTemplate_SetNumber(stringTemplate, 0, money, 6, PADDING_MODE_SPACES, CHARSET_MODE_EN);
     StringTemplate_Format(stringTemplate, string, fmtString);
 
-    u32 printerOffset = (MONEY_WINDOW_WIDTH * TILE_WIDTH_PIXELS) - Font_CalcStringWidth(FONT_SYSTEM, string, 0);
+    u32 printerOffset = windowWidth - Font_CalcStringWidth(FONT_SYSTEM, string, 0);
 
     Text_AddPrinterWithParams(window, FONT_SYSTEM, string, printerOffset, GLYPH_ROW_HEIGHT, TEXT_SPEED_NO_TRANSFER, NULL);
     String_Free(fmtString);

@@ -72,6 +72,34 @@ static void SPLUtil_DrawXYPlane(fx16 s, fx16 t, fx16 x, fx16 y)
     G3_End();
 }
 
+#ifdef SDK_PORT
+static fx16 sFoot = 0;
+
+void SPLManager_PortSetFoot(fx16 foot)
+{
+    sFoot = foot;
+}
+
+static void SPLUtil_DrawXYFoot(fx16 s, fx16 t, fx16 x, fx16 y)
+{
+    G3_Begin(GX_BEGIN_QUADS);
+
+    G3_TexCoord(0, t);
+    G3_Vtx10(x - FX32_ONE, y - FX32_ONE, 0);
+
+    G3_TexCoord(s, t);
+    G3_Vtx10(x + FX32_ONE, y - FX32_ONE, 0);
+
+    G3_TexCoord(s, t);
+    G3_Vtx10(x + FX32_ONE, y - FX32_ONE - sFoot, 0);
+
+    G3_TexCoord(0, t);
+    G3_Vtx10(x - FX32_ONE, y - FX32_ONE - sFoot, 0);
+
+    G3_End();
+}
+#endif
+
 static void SPLUtil_DrawXZPlane(fx16 s, fx16 t, fx16 x, fx16 z)
 {
     G3_Begin(GX_BEGIN_QUADS);
@@ -221,6 +249,16 @@ void SPLDraw_Billboard(SPLManager *mgr, SPLParticle *ptcl)
         mgr->renderState.emitter->textureT,
         mgr->renderState.emitter->resource->header->polygonX,
         mgr->renderState.emitter->resource->header->polygonY);
+
+#ifdef SDK_PORT
+    if (sFoot != 0 && ptcl->rotation == 0 && !mgr->renderState.emitter->resource->header->flags.hasRotation) {
+        SPLUtil_DrawXYFoot(
+            mgr->renderState.emitter->textureS,
+            mgr->renderState.emitter->textureT,
+            mgr->renderState.emitter->resource->header->polygonX,
+            mgr->renderState.emitter->resource->header->polygonY);
+    }
+#endif
 }
 
 void SPLDraw_Child_Billboard(SPLManager *mgr, SPLParticle *ptcl)

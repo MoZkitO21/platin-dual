@@ -8,6 +8,7 @@
 #include "charcode_util.h"
 #include "heap.h"
 #include "string_gf.h"
+#include "global/pm_version.h"
 
 #define MONEY_MAX 999999
 

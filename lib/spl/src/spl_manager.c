@@ -9,6 +9,10 @@
 #include "spl_internal.h"
 #include "spl_particle.h"
 
+#ifdef SDK_PORT
+#include <simulator/sim.h>
+#endif
+
 #define DECODE_WH(X) ((u16)(1 << ((X) + 3)))
 // clang-format off
 #define EMITTER_SHOULD_TERMINATE(emtr, header)                                                                                      \
@@ -308,6 +312,9 @@ void SPLManager_Draw(SPLManager *mgr, const MtxFx43 *viewMatrix)
 {
     G3X_AlphaBlend(TRUE);
 
+#ifdef SDK_PORT
+    SIM_SetParticles(TRUE);
+#endif
     mgr->renderState.viewMatrix = viewMatrix;
     if (mgr->polygonID.drawOrder == SPL_DRAW_ORDER_REVERSE) {
         for (SPLEmitter *emtr = mgr->activeEmitters.first; emtr != NULL; emtr = emtr->next) {
@@ -324,6 +331,9 @@ void SPLManager_Draw(SPLManager *mgr, const MtxFx43 *viewMatrix)
             }
         }
     }
+#ifdef SDK_PORT
+    SIM_SetParticles(FALSE);
+#endif
 }
 
 SPLEmitter *SPLManager_CreateEmitter(SPLManager *mgr, int resourceID, const VecFx32 *pos)

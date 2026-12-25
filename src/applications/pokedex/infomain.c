@@ -37,6 +37,8 @@
 
 #include "res/graphics/pokedex/zukan.naix"
 #include "res/text/bank/pokedex.h"
+#include "global/pm_version.h"
+#include "port/rom_language.h"
 
 #ifdef SDK_PORT
 #include "port/rom_patches.h"
@@ -448,7 +450,7 @@ static void RenderHeight(Window *window, enum HeapID heapID, int species, u32 te
     MessageLoader *heightMsgLoader = MessageLoader_Init(MSG_LOADER_PRELOAD_ENTIRE_BANK, NARC_INDEX_MSGDATA__PL_MSG, Height_Message_Bank_Index(), heapID);
 
     MessageLoader_GetString(heightMsgLoader, species, heightString);
-    Text_AddPrinterWithParamsAndColor(window, FONT_SYSTEM, heightString, 184, 88, TEXT_SPEED_INSTANT, textColor, NULL);
+    Text_AddPrinterWithParamsAndColor(window, FONT_SYSTEM, heightString, RomLanguage_IsGerman() ? 192 : 184, 88, TEXT_SPEED_INSTANT, textColor, NULL);
     String_Free(heightString);
     MessageLoader_Free(heightMsgLoader);
 }
@@ -459,7 +461,7 @@ static void RenderWeight(Window *window, enum HeapID heapID, int species, u32 te
     MessageLoader *weightMsgLoader = MessageLoader_Init(MSG_LOADER_PRELOAD_ENTIRE_BANK, NARC_INDEX_MSGDATA__PL_MSG, Weight_Message_Bank_Index(), heapID);
 
     MessageLoader_GetString(weightMsgLoader, species, weightString);
-    Text_AddPrinterWithParamsAndColor(window, FONT_SYSTEM, weightString, 184, 104, TEXT_SPEED_INSTANT, textColor, NULL);
+    Text_AddPrinterWithParamsAndColor(window, FONT_SYSTEM, weightString, RomLanguage_IsGerman() ? 192 : 184, 104, TEXT_SPEED_INSTANT, textColor, NULL);
     String_Free(weightString);
     MessageLoader_Free(weightMsgLoader);
 }

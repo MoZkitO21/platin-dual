@@ -32,6 +32,7 @@
 #include "text.h"
 
 #include "res/text/bank/rankings_machine.h"
+#include "global/pm_version.h"
 
 #define PLAYERID_OWN 0xFF
 

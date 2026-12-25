@@ -169,6 +169,7 @@ static void ov100_021D4318(UnkStruct_ov100_021D4104 *param0)
         // Fix divide by zero error
         if(param0->unk_24 == 0) {
             param0->unk_28[0] = 1;
+            param0->unk_28[1] = 1;
         } else {
         #endif
         param0->unk_28[0] = (LCRNG_Next() % param0->unk_24) + 1;

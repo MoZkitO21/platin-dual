@@ -5,6 +5,7 @@
 #include <string.h>
 
 #ifdef SDK_PORT
+#include "port/gen5_healthbox.h"
 #include "port/speed_up.h"
 #endif
 
@@ -634,6 +635,13 @@ void HealthBox_DrawInfo(HealthBox *healthbox, u32 hp, u32 flags)
 
     GF_ASSERT(healthbox->mainSprite != NULL);
 
+#ifdef SDK_PORT
+    if (Gen5HealthBox_Has(healthbox)) {
+        Gen5HealthBox_DrawInfo(healthbox, hp, flags);
+        return;
+    }
+#endif
+
     u32 flagsCopy = flags;
 
     if (healthbox->type == HEALTHBOX_TYPE_SAFARI_ZONE) {
@@ -816,6 +824,10 @@ void Healthbox_CreateMainSprite(HealthBox *healthbox)
     healthbox->mainSprite = HealthBox_DrawSprite(spriteSystem, spriteManager, healthbox->type);
 
     HealthBox_LoadMainPalette(spriteSystem, spriteManager, narc, paletteData, healthbox->type);
+#ifdef SDK_PORT
+    Gen5HealthBox_LoadPalette(healthbox, HEALTHBOX_MAIN_PALETTE_RESID);
+    Gen5HealthBox_LoadPalette(healthbox, HEALTHBOX_EFFECTS_PALETTE_RESID);
+#endif
 
     if (healthbox->arrowSprite != NULL) {
         Sprite_SetPositionXY(healthbox->arrowSprite->sprite, spriteTemplate->x - sArrowOffsetX[healthbox->type], spriteTemplate->y + 0);
@@ -848,6 +860,13 @@ void Healthbox_ToggleHPDisplayMode(HealthBox *healthbox)
 
     healthbox->numberMode ^= 1;
 
+#ifdef SDK_PORT
+    if (Gen5HealthBox_Has(healthbox)) {
+        Gen5HealthBox_DrawInfo(healthbox, healthbox->curHP, HEALTHBOX_INFO_NONE);
+        return;
+    }
+#endif
+
     objCharPtr = G2_GetOBJCharPtr();
     imgProxy = Sprite_GetImageProxy(healthbox->mainSprite->sprite);
 
@@ -867,7 +886,7 @@ void Healthbox_ToggleHPDisplayMode(HealthBox *healthbox)
 
         tileNum = GetHealthBoxPartsTile(HEALTHBOX_PART_SLASH);
         #ifdef SDK_PORT
-        MI_CpuCopy16(tileNum, (void *)((u32)objCharPtr + sHPDisplaySlashVRAMTransfer[healthbox->type].pos + imgProxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN]), sHPDisplaySlashVRAMTransfer[healthbox->type].size);
+        MI_CpuCopy16(tileNum, (void *)((u64)objCharPtr + sHPDisplaySlashVRAMTransfer[healthbox->type].pos + imgProxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN]), sHPDisplaySlashVRAMTransfer[healthbox->type].size);
         #else
         MI_CpuCopy16(tileNum, (void *)((u32)objCharPtr + sHPDisplaySlashVRAMTransfer[healthbox->type].pos + imgProxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN]), sHPDisplaySlashVRAMTransfer[healthbox->type].size);
         #endif
@@ -925,6 +944,12 @@ void HealthBox_CalcHP(HealthBox *healthbox, int damage) // CLEANUP: all calls pa
 
 s32 Healthbox_DrawHPBar(HealthBox *healthbox)
 {
+#ifdef SDK_PORT
+    if (Gen5HealthBox_Has(healthbox)) {
+        return Gen5HealthBox_UpdateHP(healthbox);
+    }
+#endif
+
     s32 result = HealthBox_DrawGauge(healthbox, HEALTHBOX_GAUGE_HP);
 #ifdef SDK_PORT
     // Instant bars: straight to the end of the animation
@@ -968,6 +993,12 @@ void HealthBox_CalcExp(HealthBox *healthbox, int expReward)
 
 s32 Healthbox_DrawExpBar(HealthBox *healthbox)
 {
+#ifdef SDK_PORT
+    if (Gen5HealthBox_Has(healthbox)) {
+        return Gen5HealthBox_UpdateExp(healthbox);
+    }
+#endif
+
     s32 result = HealthBox_DrawGauge(healthbox, HEALTHBOX_GAUGE_EXP);
 #ifdef SDK_PORT
     for (int i = 0; i < 4096 && result != -1 && SpeedUp_InstantBars(); i++) {

@@ -22,6 +22,10 @@
 #include "overlay005/struct_ov5_021DE5A4.h"
 
 #include "bg_window.h"
+#ifdef SDK_PORT
+#include "port/widescreen.h"
+#endif
+
 #include "camera.h"
 #include "enc_effects.h"
 #include "field_battle_data_transfer.h"
@@ -175,8 +179,31 @@ static const u16 Unk_ov5_021F9A2C[8][2] = {
 
 static UnkStruct_ov5_02202120 *Unk_ov5_02202120 = NULL;
 
+#ifdef SDK_PORT
+// What of each cut-in goes on at the wide screen's sides
+static u32 EncounterEffect_WideCutIn(enum EncEffectCutIn effect)
+{
+    if (effect <= ENCEFF_CUTIN_CAVE_HIGHER_LEVEL || effect == ENCEFF_CUTIN_MYTHICAL || effect == ENCEFF_CUTIN_LEGENDARY) {
+        return 0; // only the 3D scene
+    }
+    if (effect >= ENCEFF_CUTIN_LEADER_ROARK && effect <= ENCEFF_CUTIN_LEADER_VOLKNER) {
+        return WIDESCREEN_CUT_IN_BG3 | WIDESCREEN_CUT_IN_SPRITES;
+    }
+    if (effect >= ENCEFF_CUTIN_ELITE_FOUR_AARON && effect <= ENCEFF_CUTIN_CHAMPION_CYNTHIA) {
+        return WIDESCREEN_CUT_IN_SPRITES;
+    }
+    if (effect == ENCEFF_CUTIN_GALACTIC_BOSS) {
+        return WIDESCREEN_CUT_IN_BG3_STRETCHED | WIDESCREEN_CUT_IN_SPRITES;
+    }
+    return WIDESCREEN_CUT_IN_BG3_STRETCHED | WIDESCREEN_CUT_IN_SPRITES_SPREAD; // Poke Balls
+}
+#endif
+
 void EncounterEffect_Start(enum EncEffectCutIn effect, FieldSystem *fieldSystem, BOOL *done)
 {
+#ifdef SDK_PORT
+    Widescreen_SetCutIn(EncounterEffect_WideCutIn(effect));
+#endif
     SysTask *effectTask = SysTask_StartAndAllocateParam(sEncounterEffectTaskFuncs[effect], sizeof(EncounterEffect), 5, HEAP_ID_FIELD1);
     EncounterEffect *encEffect = SysTask_GetParam(effectTask);
     encEffect->fieldSystem = fieldSystem;

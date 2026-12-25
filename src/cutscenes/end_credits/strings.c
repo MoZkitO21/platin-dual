@@ -15,6 +15,7 @@
 #include "text.h"
 
 #include "res/text/bank/end_credits.h"
+#include "port/rom_language.h"
 
 enum EndCreditsStringsState {
     END_CREDITS_STRINGS_STATE_PRINTING = 0,
@@ -22,11 +23,13 @@ enum EndCreditsStringsState {
     END_CREDITS_STRINGS_STATE_ALL_ERASED
 };
 
-static const struct {
+typedef struct {
     u16 messageID;
     u16 yOffset;
     u16 centered;
-} sEndCreditStringProps[] = {
+} EndCreditStringProps;
+
+static const EndCreditStringProps sEndCreditStringProps[] = {
     { .messageID = pl_msg_00000548_00000, .yOffset = 0, .centered = TRUE },
     { .messageID = pl_msg_00000548_00001, .yOffset = 16, .centered = TRUE },
     { .messageID = pl_msg_00000548_00002, .yOffset = 146, .centered = FALSE },
@@ -266,6 +269,26 @@ static const struct {
     { .messageID = pl_msg_00000548_00236, .yOffset = 7581, .centered = FALSE }
 };
 
+// The staff roll of the player's ROM where it differs from the US game's
+static int sCount = NELEMS(sEndCreditStringProps);
+
+static const EndCreditStringProps *Credits(void)
+{
+    int count;
+    const u16(*rows)[3] = RomLanguage_Credits(&count);
+    if (rows != NULL) {
+        sCount = count;
+        return (const EndCreditStringProps *)rows;
+    }
+    return sEndCreditStringProps;
+}
+
+static int CreditsCount(void)
+{
+    Credits();
+    return sCount;
+}
+
 static void EndCreditsStrings_VBlankCallback(SysTask *sysTask, void *pManager);
 
 EndCreditsStringsManager *EndCreditsStrings_CreateManager(BgConfig *bgConfig, int startTopY, int bgLayer, int palette, MessageLoader *messageLoader)
@@ -321,18 +344,18 @@ BOOL EndCreditsStrings_ScrollCredits(EndCreditsStringsManager *manager, int scro
         int nextBottomY = manager->bottomY + scrollSpeed;
 
         if (manager->state == END_CREDITS_STRINGS_STATE_PRINTING) {
-            if (nextBottomY >= sEndCreditStringProps[manager->entryToDraw].yOffset) {
+            if (nextBottomY >= Credits()[manager->entryToDraw].yOffset) {
                 int xOffset, yOffset;
 
-                MessageLoader_GetString(manager->messageLoader, sEndCreditStringProps[manager->entryToDraw].messageID, manager->string);
+                MessageLoader_GetString(manager->messageLoader, Credits()[manager->entryToDraw].messageID, manager->string);
 
-                if (sEndCreditStringProps[manager->entryToDraw].centered) {
+                if (Credits()[manager->entryToDraw].centered) {
                     xOffset = (256 - Font_CalcStringWidth(FONT_SYSTEM, manager->string, 0)) / 2;
                 } else {
                     xOffset = 32;
                 }
 
-                yOffset = sEndCreditStringProps[manager->entryToDraw].yOffset & 0xff;
+                yOffset = Credits()[manager->entryToDraw].yOffset & 0xff;
                 Text_AddPrinterWithParamsAndColor(manager->window, FONT_SYSTEM, manager->string, xOffset, yOffset, TEXT_SPEED_NO_TRANSFER, TEXT_COLOR(1, 2, 0), NULL);
 
                 if (yOffset > (256 - 16)) {
@@ -345,7 +368,7 @@ BOOL EndCreditsStrings_ScrollCredits(EndCreditsStringsManager *manager, int scro
 
                 manager->reloadWindow = TRUE;
 
-                if (++(manager->entryToDraw) >= (NELEMS(sEndCreditStringProps) - 1)) {
+                if (++(manager->entryToDraw) >= (CreditsCount() - 1)) {
                     manager->state = END_CREDITS_STRINGS_STATE_ALL_PRINTED;
                 }
             }
@@ -353,8 +376,8 @@ BOOL EndCreditsStrings_ScrollCredits(EndCreditsStringsManager *manager, int scro
 
         manager->bottomY = nextBottomY;
 
-        if (manager->topY > (sEndCreditStringProps[manager->entryToErase].yOffset + 16)) {
-            int yOffset = sEndCreditStringProps[manager->entryToErase].yOffset & 0xff;
+        if (manager->topY > (Credits()[manager->entryToErase].yOffset + 16)) {
+            int yOffset = Credits()[manager->entryToErase].yOffset & 0xff;
 
             if (yOffset <= (256 - 16)) {
                 Window_FillRectWithColor(manager->window, 0x0, 0, yOffset, TILE_SIZE_4BPP * 8, 16);
@@ -370,7 +393,7 @@ BOOL EndCreditsStrings_ScrollCredits(EndCreditsStringsManager *manager, int scro
 
             manager->reloadWindow = TRUE;
 
-            if (++(manager->entryToErase) >= NELEMS(sEndCreditStringProps)) {
+            if (++(manager->entryToErase) >= CreditsCount()) {
                 manager->state = END_CREDITS_STRINGS_STATE_ALL_ERASED;
             }
         }
@@ -396,5 +419,5 @@ static void EndCreditsStrings_VBlankCallback(SysTask *sysTask, void *pManager)
 
 int EndCreditsStrings_GetLastMessageID(void)
 {
-    return sEndCreditStringProps[NELEMS(sEndCreditStringProps) - 1].messageID;
+    return Credits()[CreditsCount() - 1].messageID;
 }

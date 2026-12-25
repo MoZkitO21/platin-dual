@@ -1,4 +1,5 @@
 #include "overlay017/ov17_0224A0FC.h"
+#include "global/pm_version.h"
 
 #ifdef SDK_BUILD_ARM
 #include <cstdlib>

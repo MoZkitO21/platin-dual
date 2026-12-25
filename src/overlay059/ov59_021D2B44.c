@@ -13,6 +13,7 @@
 #include "save_player.h"
 #include "savedata.h"
 #include "trainer_info.h"
+#include "global/pm_version.h"
 
 __attribute__((aligned(4))) static const u8 Unk_ov59_021D33B0[] = {
     0x2,

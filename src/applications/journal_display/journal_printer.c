@@ -24,6 +24,7 @@
 
 #include "res/text/bank/journal_entries.h"
 #include "res/text/bank/location_names.h"
+#include "global/pm_version.h"
 
 #define ROW_HEIGHT              16
 #define LOCATION_EVENT_Y_OFFSET ROW_HEIGHT

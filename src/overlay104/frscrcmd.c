@@ -94,6 +94,7 @@
 #include "wifi_list.h"
 
 #include "constdata/const_020EA358.h"
+#include "global/pm_version.h"
 
 typedef struct {
     s16 unk_00;

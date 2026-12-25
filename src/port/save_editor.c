@@ -289,7 +289,7 @@ const char *SaveEd_SetNickname(SaveEdRef ref, const char *name)
     while (*name == ' ') {
         name++;
     }
-    char trimmed[MON_NAME_LEN + 1];
+    char trimmed[MON_NAME_LEN * 2 + 1]; // UTF-8
     snprintf(trimmed, sizeof(trimmed), "%s", name);
     for (int i = (int)strlen(trimmed) - 1; i >= 0 && trimmed[i] == ' '; i--) {
         trimmed[i] = '\0';

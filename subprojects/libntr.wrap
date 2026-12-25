@@ -5,6 +5,7 @@ url = https://github.com/SilasMayes/libntr.git
 revision = 90c17752f4e5b34d8a5a4fbb08dd44b65fe9cc9a
 depth = 1
 directory = libntr
+diff_files = libntr_platin_dual.patch
 
 [provide]
 dependency_names = NitroSDK

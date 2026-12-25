@@ -178,6 +178,15 @@ void sub_0206184C(MapObjectManager *mapObjMan, enum MapHeaderID oldMapHeaderID, 
     MapObject *mapObj = MapObjectMan_GetMapObject(mapObjMan);
 
     while (maxObjects) {
+#ifdef SDK_PORT
+        // The following Pokemon walks on with the player (port/follower.h)
+        if (sub_02062CF8(mapObj) == TRUE && Follower_IsFollower(mapObj)) {
+            MapObject_SetMapHeaderID(mapObj, newMapHeaderID);
+            mapObj++;
+            maxObjects--;
+            continue;
+        }
+#endif
         if (sub_02062CF8(mapObj) == TRUE) {
             int v0 = sub_0206244C(mapObj, newMapHeaderID, objEventCount, objectEvent);
 
@@ -1026,6 +1035,14 @@ int sub_020627B4(const MapObject *mapObj, int param1, int param2, enum MapHeader
         return 0;
     }
 
+#ifdef SDK_PORT
+    // The following Pokemon takes the number of each new map (port/follower.h): its shadow and
+    // reflection, which remember the map they were made on, go on with it
+    if (Follower_IsFollower(mapObj)) {
+        return MapObject_GetLocalID(mapObj) == param2;
+    }
+#endif
+
     return sub_02062764(mapObj, param2, param3);
 }
 
@@ -1047,6 +1064,11 @@ static void MapObjectTask_Draw(MapObject *mapObj)
     const MapObjectManager *mapObjMan = MapObject_MapObjectManager(mapObj);
 
     if (MapObjectMan_IsDrawInitialized(mapObjMan) == TRUE) {
+#ifdef SDK_PORT
+        if (Follower_IsFollower(mapObj)) {
+            Follower_BeforeDraw(mapObj);
+        }
+#endif
         MapObject_Draw(mapObj);
     }
 }

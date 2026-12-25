@@ -15,9 +15,11 @@
 
 #include "field/field_system.h"
 #include "overlay005/object_event_gfx_data.h"
+#include "overlay005/ov5_021EB1A0.h"
 #include "port/debug_field.h"
 #include "port/sim_config_prj.h"
 
+#include "billboard.h"
 #include "comm_manager.h"
 #include "field_task.h"
 #include "heap.h"
@@ -241,11 +243,43 @@ static u16 sFollowerSpecies = SPECIES_NONE;
 static u8 sFollowerForm = 0;
 static BOOL sFollowerShowing = FALSE; // FALSE: hidden on the player's tile until the player moves
 
+static BOOL sEmerging = FALSE; // coming out of the player's tile: it grows as the player steps off
+
 // Where it last was, to put it back after the field is rebuilt (a battle, a menu)
 static BOOL sHaveLast = FALSE;
 static int sLastMap = -1;
 static int sLastX, sLastZ, sLastDir;
 static VecFx32 sLastPos;
+
+// The tile the player stepped off last: where the follower comes out after a warp
+static const MapObjectManager *sTrailManager = NULL;
+static BOOL sHaveTrail = FALSE;
+static int sTrailX, sTrailZ;
+static fx32 sTrailHeight;
+static int sPlayerX, sPlayerZ;
+static fx32 sPlayerHeight;
+
+static void TrackPlayer(FieldSystem *fieldSystem)
+{
+    PlayerAvatar *playerAvatar = fieldSystem->playerAvatar;
+    const int x = PlayerAvatar_GetXPos(playerAvatar);
+    const int z = PlayerAvatar_GetZPos(playerAvatar);
+    VecFx32 pos;
+    PlayerAvatar_GetPosPtr(playerAvatar, &pos);
+
+    if (sTrailManager != fieldSystem->mapObjMan) {
+        sTrailManager = fieldSystem->mapObjMan;
+        sHaveTrail = FALSE;
+    } else if (x != sPlayerX || z != sPlayerZ) {
+        sHaveTrail = abs(x - sPlayerX) + abs(z - sPlayerZ) == 1;
+        sTrailX = sPlayerX;
+        sTrailZ = sPlayerZ;
+        sTrailHeight = sPlayerHeight;
+    }
+    sPlayerX = x;
+    sPlayerZ = z;
+    sPlayerHeight = pos.y;
+}
 
 BOOL Follower_IsFollower(const MapObject *mapObj)
 {
@@ -330,6 +364,16 @@ static void Spawn(FieldSystem *fieldSystem, Pokemon *lead)
         dir = sLastDir;
         showing = TRUE;
     }
+    // Else on the tile the player just left (out of a door, up some stairs)
+    BOOL onTrail = FALSE;
+    if (!showing && sHaveTrail && sTrailManager == fieldSystem->mapObjMan
+        && abs(sTrailX - playerX) + abs(sTrailZ - playerZ) == 1) {
+        x = sTrailX;
+        z = sTrailZ;
+        dir = GetDirectionBetweenPoints(x, z, playerX, playerZ);
+        showing = TRUE;
+        onTrail = TRUE;
+    }
 
     const u16 species = Pokemon_GetValue(lead, MON_DATA_SPECIES, NULL);
     const u8 form = Pokemon_GetValue(lead, MON_DATA_FORM, NULL);
@@ -356,19 +400,60 @@ static void Spawn(FieldSystem *fieldSystem, Pokemon *lead)
 
     // Its height: the remembered one (bridges), else the player's
     VecFx32 pos;
-    if (showing) {
+    if (showing && !onTrail) {
         pos = sLastPos;
     } else {
+        // The middle of the tile: the player may be halfway through a step
         PlayerAvatar_GetPosPtr(playerAvatar, &pos);
+        const fx32 height = onTrail ? sTrailHeight : pos.y;
+        VecFx32_SetPosFromMapCoords(x, z, &pos);
+        pos.y = height;
     }
     MapObject_SetPosDirFromVec(mapObj, &pos, dir);
     MapObject_SetHidden(mapObj, showing ? FALSE : TRUE);
+
+    // Its texture gets to VRAM with the next VBlank, after the frame this may still be part of:
+    // it shows (when it isn't hidden) from its next update on
+    Billboard *billboard = ov5_021EB1A0(mapObj);
+    if (billboard != NULL) {
+        Billboard_SetDrawFlag(billboard, FALSE);
+    }
 
     sFollower = mapObj;
     sFollowerManager = fieldSystem->mapObjMan;
     sFollowerSpecies = species;
     sFollowerForm = form;
     sFollowerShowing = showing;
+    sEmerging = !showing;
+}
+
+void Follower_BeforeDraw(MapObject *mapObj)
+{
+    FieldSystem *fieldSystem = DEBUG_GetFieldSystem();
+    if (mapObj != sFollower || fieldSystem == NULL || fieldSystem->playerAvatar == NULL || !FollowerValid(fieldSystem)) {
+        return;
+    }
+
+    // Through a door in the same frame as the player, not left standing before it for one more
+    MapObject *player = PlayerAvatar_GetMapObject(fieldSystem->playerAvatar);
+    if (sFollowerShowing && player != NULL && MapObject_CheckStatus(player, MAP_OBJ_STATUS_HIDE)) {
+        MapObject_SetHidden(mapObj, TRUE);
+    }
+
+    // At its full size it would cover the player, who has only begun to step off its tile
+    Billboard *billboard = ov5_021EB1A0(mapObj);
+    if (sEmerging && billboard != NULL) {
+        VecFx32 playerPos, pos;
+        PlayerAvatar_GetPosPtr(fieldSystem->playerAvatar, &playerPos);
+        MapObject_GetPosPtr(mapObj, &pos);
+        const fx32 away = (abs(playerPos.x - pos.x) + abs(playerPos.z - pos.z)) / 16; // one tile: FX32_ONE
+        const fx32 size = away >= FX32_ONE ? FX32_ONE : away < FX32_ONE / 16 ? FX32_ONE / 16 : away;
+        const VecFx32 scale = { size, size, size };
+        Billboard_SetScale(billboard, &scale);
+        if (away >= FX32_ONE) {
+            sEmerging = FALSE;
+        }
+    }
 }
 
 void Follower_Update(void)
@@ -384,6 +469,8 @@ void Follower_Update(void)
     if (!FieldIsFree(fieldSystem)) {
         return; // the field is being torn down or rebuilt: leave its objects alone
     }
+
+    TrackPlayer(fieldSystem);
 
     if (!FollowerValid(fieldSystem)) {
         sFollower = NULL;
@@ -406,8 +493,8 @@ void Follower_Update(void)
     const int playerZ = PlayerAvatar_GetZPos(playerAvatar);
 
     if (sFollower == NULL) {
-        // Only while nothing is going on (warps, events) and the player stands still
-        if (!FieldSystem_IsRunningTask(fieldSystem) && PlayerIsStill(fieldSystem)) {
+        // Only while nothing is going on (warps, events); the player may be walking
+        if (!FieldSystem_IsRunningTask(fieldSystem)) {
             Spawn(fieldSystem, lead);
         }
         return;

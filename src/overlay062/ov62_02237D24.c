@@ -50,6 +50,7 @@
 #include "unk_02030A80.h"
 #include "unk_0208B284.h"
 #include "vram_transfer.h"
+#include "global/pm_version.h"
 
 FS_EXTERN_OVERLAY(overlay22);
 

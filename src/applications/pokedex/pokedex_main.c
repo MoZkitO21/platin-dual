@@ -61,6 +61,7 @@
 #include "vram_transfer.h"
 
 #include "res/text/bank/pokedex.h"
+#include "global/pm_version.h"
 
 enum PokedexState {
     POKEDEX_STATE_TRANSITION_IN,

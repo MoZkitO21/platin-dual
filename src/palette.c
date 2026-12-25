@@ -8,6 +8,8 @@
 #include "graphics.h"
 #include "hardware_palette.h"
 #include "heap.h"
+#include "port/battle_backdrop.h"
+#include "port/gen5_sprites.h"
 #include "sys_task.h"
 #include "sys_task_manager.h"
 
@@ -76,6 +78,8 @@ void PaletteData_LoadBufferFromFile(PaletteData *paletteData, enum NarcID narcID
 
     GF_ASSERT(destStart * sizeof(destStart) + srcSize <= paletteData->buffers[bufferID].size);
 
+    Gen5Sprites_ReplaceCopyPalette(narcID, narcMemberIdx, palette->pRawData);
+    BattleBackdrop_ReplacePalette(narcID, narcMemberIdx, palette->pRawData, palette->szByte);
     PaletteData_LoadBuffer(paletteData, (u16 *)palette->pRawData + srcStart, bufferID, destStart, srcSize);
     Heap_Free(ptr);
 }
@@ -589,6 +593,8 @@ void PaletteData_LoadBufferFromFileStartWithTint(PaletteData *paletteData, enum 
         size = palette->szByte;
     }
 
+    Gen5Sprites_ReplaceCopyPalette(narcID, narcMemberIdx, palette->pRawData);
+    BattleBackdrop_ReplacePalette(narcID, narcMemberIdx, palette->pRawData, palette->szByte);
     TintPalette(palette->pRawData, SLOTS_PER_PALETTE, r, g, b);
     PaletteData_LoadBuffer(paletteData, palette->pRawData, bufferID, start, size);
     Heap_Free(ptr);

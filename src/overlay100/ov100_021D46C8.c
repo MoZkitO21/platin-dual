@@ -25,6 +25,7 @@
 #include "system.h"
 #include "text.h"
 #include "trainer_info.h"
+#include "global/pm_version.h"
 
 int ov100_021D46C8(UnkStruct_ov100_021D46C8 *param0, UnkStruct_020985E4 *param1, int param2)
 {

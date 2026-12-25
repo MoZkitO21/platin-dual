@@ -18,6 +18,7 @@
 
 #include "port/autosave.h"
 #include "port/gba_slot.h"
+#include "port/gen5_import.h"
 #include "port/nuzlocke.h"
 #include "port/randomizer.h"
 #include "port/save_slots.h"
@@ -491,7 +492,7 @@ void DrawGameplay()
     Section("Speed");
     ConfigToggle("Instant text", "Messages appear at once, up to where they wait for a button.",
         &config->instantText);
-    ConfigToggle("Instant HP and EXP bars", "Battle bars jump to their new value instead of sliding there.",
+    ConfigToggle("Instant HP and EXP bars", "Battle bars jump to their new value instead of sliding there. Not with White 2's HP boxes.",
         &config->instantBars);
     Section("Following Pokemon");
     ConfigToggle("Following Pokemon", "As in HeartGold and SoulSilver: your first Pokemon that can battle walks "
@@ -741,6 +742,70 @@ void DrawGBASlot()
          "must be in the same language as this one.");
 }
 
+// --- Extras ----------------------------------------------------------------------------------
+
+std::string sExtrasStatus;
+bool sExtrasError = false;
+Uint64 sExtrasRemoveUntil = 0;
+
+const char *L(const char *german, const char *english)
+{
+    return Gen5Import_SpeaksGerman() ? german : english;
+}
+
+void OnGen5RomPicked(const char *path, void *)
+{
+    sExtrasStatus.clear();
+    if (path == nullptr) {
+        return;
+    }
+    char message[300] = "";
+    sExtrasError = !Gen5Import_FromRom(path, message, sizeof(message));
+    sExtrasStatus = message;
+#ifdef SDK_BUILD_ANDROID
+    remove(path); // the picker's copy
+#endif
+}
+
+void DrawExtras()
+{
+    const bool sprites = Gen5Import_HasSprites() != FALSE, boxes = Gen5Import_HasHealthBoxes() != FALSE;
+    const bool busy = SIM_Files_IsBusy() != FALSE;
+    const char *yes = L("Eingerichtet", "Added"), *no = L("Nicht eingerichtet", "Not added");
+
+    Section(L("Schwarz/Wei\u00df-Optik", "Black/White look"));
+    Note(L("Bewegte Pok\u00e9mon und KP-K\u00e4sten aus deiner eigenen ROM. Schwarz 2 oder Wei\u00df 2 hat beides, Schwarz oder "
+           "Wei\u00df nur die Pok\u00e9mon. Die App beh\u00e4lt nur diese Bilder, nicht die ROM.",
+        "Moving Pok\u00e9mon and HP boxes from your own ROM. Black 2 or White 2 has both, Black or White only the "
+        "Pok\u00e9mon. The app keeps just these pictures, not the ROM."));
+    Panel(L("Bewegte Pok\u00e9mon", "Moving Pok\u00e9mon"), sprites ? yes : no);
+    Panel(L("KP-K\u00e4sten", "HP boxes"), boxes ? yes : no);
+    if (Button(busy ? L("ROM wird gelesen...###gen5rom", "Reading the ROM...###gen5rom") : L("ROM ausw\u00e4hlen###gen5rom", "Choose a ROM###gen5rom"),
+            L("Eine .nds-Datei von Schwarz, Wei\u00df, Schwarz 2 oder Wei\u00df 2. Gilt ab dem n\u00e4chsten Kampf.",
+                "An .nds file of Black, White, Black 2 or White 2. Shows from the next battle on."),
+            !(sprites && boxes), !busy)) {
+        sExtrasStatus.clear();
+        SIM_Files_PickToOpen("Choose a ROM", ".nds,.srl", OnGen5RomPicked, nullptr);
+    }
+    if (sprites || boxes) {
+        const Uint64 now = SDL_GetTicks64();
+        const bool confirming = now < sExtrasRemoveUntil;
+        if (Button(confirming ? L("Zum Entfernen noch mal tippen###gen5off", "Tap again to remove###gen5off")
+                              : L("Entfernen###gen5off", "Remove###gen5off"),
+                L("Zur\u00fcck zu den Bildern von Platin.", "Back to Platinum's own pictures."), false, !busy)) {
+            if (confirming) {
+                Gen5Import_Remove();
+                sExtrasRemoveUntil = 0;
+                sExtrasError = false;
+                sExtrasStatus = L("Entfernt.", "Removed.");
+            } else {
+                sExtrasRemoveUntil = now + 4000;
+            }
+        }
+    }
+    Status(sExtrasStatus.c_str(), sExtrasError);
+}
+
 // --- Debugging (on the Advanced page) --------------------------------------------------------
 
 void DrawDebug()
@@ -768,6 +833,8 @@ extern "C" const char *SIM_Prj_LinkPlayHint(void)
 void SIM_Prj_SettingsPages()
 {
     SIM::Settings::AddPage("Games", "Reset to the title, switch games, add Renegade Platinum", DrawGames, 10);
+    SIM::Settings::AddPage("Extras", L("Bewegte Pok\u00e9mon und KP-K\u00e4sten aus deiner Schwarz/Wei\u00df-ROM",
+        "Moving Pok\u00e9mon and HP boxes from your Black/White ROM"), DrawExtras, 15);
     SIM::Settings::AddPage("Saves", "Slots, autosave, import and export", DrawSaves, 20);
     SIM::Settings::AddPage("Save editor", "Pokemon, items, money, badges, legendary events", SaveEditor_Draw, 25);
     SIM::Settings::AddPage("Gameplay", "Instant text, HM-free moves, Repel prompt, Exp. Share, level cap, clock, Nuzlocke, 60 FPS", DrawGameplay, 30);

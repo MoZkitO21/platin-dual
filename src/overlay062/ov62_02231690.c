@@ -58,6 +58,7 @@
 #include "unk_0202F1D4.h"
 #include "unk_02030A80.h"
 #include "unk_0208B284.h"
+#include "global/pm_version.h"
 
 static void ov62_022349E4(String *param0, enum HeapID heapID);
 

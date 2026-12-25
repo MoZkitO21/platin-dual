@@ -32,6 +32,7 @@
 #include "unk_02012744.h"
 #include "unk_02030A80.h"
 #include "unk_0208C010.h"
+#include "global/pm_version.h"
 
 static const u8 Unk_ov62_022488A8[][5] = {
     { 0x5, 0xA, 0xF, 0x14, 0x19 },

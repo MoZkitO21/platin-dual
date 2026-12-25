@@ -27,6 +27,7 @@
 #include "res/text/bank/tough_words.h"
 #include "res/text/bank/trainer_words.h"
 #include "res/text/bank/union_words.h"
+#include "global/pm_version.h"
 
 static const u16 sTextBankEntryCounts[] = {
     TEXT_BANK_SPECIES_NAME_ENTRY_COUNT,

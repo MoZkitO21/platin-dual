@@ -57,6 +57,11 @@ BOOL SPLManager_UploadTextures(SPLManager *mgr);
 BOOL SPLManager_UploadPalettes(SPLManager *mgr);
 void SPLManager_Update(SPLManager *mgr);
 void SPLManager_Draw(SPLManager *mgr, const MtxFx43 *viewMatrix);
+#ifdef SDK_PORT
+// Upright billboards go on below their lower edge with their last row of pixels, by this many
+// halves of their height (0: they don't)
+void SPLManager_PortSetFoot(fx16 foot);
+#endif
 SPLEmitter *SPLManager_CreateEmitter(SPLManager *mgr, int resourceID, const VecFx32 *pos);
 SPLEmitter *SPLManager_CreateEmitterWithCallback(SPLManager *mgr, int resourceID, SPLEmitterCallback initCallback);
 SPLEmitter *SPLManager_CreateEmitterWithCallbackEx(SPLManager *mgr, int resourceID, VecFx32 *pos, void *param, SPLEmitterCallbackEx initCallback);

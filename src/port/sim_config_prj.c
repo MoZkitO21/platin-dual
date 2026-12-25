@@ -209,9 +209,10 @@ void SIM_Config_prj_LoadDefaults(SIM_Config_prj_type * aConfig)
   aConfig->autosaveOnExit = TRUE;
 
   // Gear section
+  // The lower screen is the DS's own, in battles too; L3 brings the Gear up
   aConfig->gearEnabled = TRUE;
   aConfig->gearDiscovery = GEAR_DISCOVERY_GUIDE;
-  aConfig->gearBattleControls = TRUE;
+  aConfig->gearBattleControls = FALSE;
 
   // GBA slot section
   aConfig->gbaSlotGame = 0;

@@ -24,6 +24,7 @@
 #include "text.h"
 
 #include "res/text/bank/contest_visual_competition.h"
+#include "global/pm_version.h"
 
 enum VisualContestMessageFormatting {
     VISUAL_CONTEST_MESSAGE_FORMAT_NONE,

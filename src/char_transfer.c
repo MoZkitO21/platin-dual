@@ -448,6 +448,29 @@ void CharTransfer_PushTaskManager(void *manager)
     sTaskManager = manager;
 }
 
+BOOL CharTransfer_PortGetRange(int resourceID, u32 *start, u32 *size)
+{
+    CharTransferTask *task = sTaskManager != NULL ? FindTransferTaskByResourceID(resourceID) : NULL;
+    if (task == NULL || task->baseAddrMain == (u32)NNS_G2D_VRAM_ADDR_NONE) {
+        return FALSE;
+    }
+    *start = task->baseAddrMain;
+    *size = task->regionSizeMain != 0 ? task->regionSizeMain : task->data->szByte;
+    return *size != 0;
+}
+
+BOOL CharTransfer_PortGetSize(u32 start, u32 *size)
+{
+    for (int i = 0; sTaskManager != NULL && i < sTaskManager->capacity; i++) {
+        const CharTransferTask *task = &sTaskManager->tasks[i];
+        if (task->state != CTT_INIT && task->baseAddrMain == start && (task->vramType & NNS_G2D_VRAM_TYPE_2DSUB) != NNS_G2D_VRAM_TYPE_2DSUB) {
+            *size = task->regionSizeMain != 0 ? task->regionSizeMain : task->data->szByte;
+            return *size != 0;
+        }
+    }
+    return FALSE;
+}
+
 static void InitTransferTask(CharTransferTask *task)
 {
     task->data = NULL;

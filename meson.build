@@ -203,7 +203,8 @@ endif
 ############################################################
 libntr_prj = subproject('libntr',
     default_options: [
-        'card_game_code=CPUE',
+        'card_game_code=CPUD,CPUE',
+        'card_game_title=Pokemon Platin / Platinum (DE, US)',
         'card_maker_code=01'
     ])
 

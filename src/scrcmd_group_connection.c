@@ -17,6 +17,7 @@
 #include "trainer_info.h"
 #include "tv_segment.h"
 #include "unk_0203D1B8.h"
+#include "global/pm_version.h"
 
 BOOL ScrCmd_DoGroupConnectionAction(ScriptContext *ctx)
 {

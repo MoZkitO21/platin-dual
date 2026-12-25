@@ -40,6 +40,7 @@
 #include "res/graphics/frontier/backgrounds/frontier_backgrounds.naix"
 #include "res/graphics/poketch/poketch.naix"
 #include "res/text/bank/battle_frontier_records.h"
+#include "global/pm_version.h"
 
 typedef struct FrontierRecordsApp {
     ApplicationManager *appMan;

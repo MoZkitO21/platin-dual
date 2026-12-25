@@ -17,6 +17,7 @@
 #include "system_vars.h"
 #include "tv_segment.h"
 #include "vars_flags.h"
+#include "port/rom_language.h"
 
 #define MM_TO_TENTH_OF_INCH(length) (((length * 1000) / 254 + 5) / 10)
 
@@ -117,8 +118,9 @@ u8 SizeContest_CalcResultForPartyMon(FieldSystem *fieldSystem, u16 partySlot)
     vu16 recordSizeFactor = SystemVars_GetSizeContestRecord(SaveData_GetVarsFlags(fieldSystem->saveData));
     u32 recordSize = CalcMillimeterSize(species, recordSizeFactor);
 
-    u32 newSizeInches = MM_TO_TENTH_OF_INCH(newSize);
-    u32 recordSizeInches = MM_TO_TENTH_OF_INCH(recordSize);
+    // (millimetres in the German game)
+    u32 newSizeInches = RomLanguage_IsGerman() ? newSize : MM_TO_TENTH_OF_INCH(newSize);
+    u32 recordSizeInches = RomLanguage_IsGerman() ? recordSize : MM_TO_TENTH_OF_INCH(recordSize);
 
     if (newSizeInches == recordSizeInches) {
         return SIZE_CONTEST_SAME_SIZE;

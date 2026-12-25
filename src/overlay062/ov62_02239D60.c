@@ -48,6 +48,7 @@
 #include "unk_02012744.h"
 #include "unk_02030A80.h"
 #include "unk_0208B284.h"
+#include "global/pm_version.h"
 
 typedef struct {
     int unk_00;

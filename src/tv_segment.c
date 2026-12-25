@@ -69,6 +69,8 @@
 #include "res/text/bank/tv_programs_interviews.h"
 #include "res/text/bank/tv_programs_sinnoh_now.h"
 #include "res/text/bank/tv_programs_trainer_sightings.h"
+#include "global/pm_version.h"
+#include "port/rom_language.h"
 
 static void FieldSystem_SaveTVSegment(FieldSystem *fieldSystem, int programTypeID, int segmentID, const void *segment);
 static void SaveData_SaveTVSegment(SaveData *saveData, int programTypeID, int segmentID, const void *segment);
@@ -1339,7 +1341,7 @@ static int sub_0206DC9C(FieldSystem *fieldSystem, StringTemplate *param1, TVEpis
     TVSegment_SetTemplatePokemonSpecies(param1, 1, v0->unk_00, v0->unk_02, v0->language, v0->unk_04);
 
     {
-        u32 v1 = (((v0->unk_08 * 1000) / 254 + 5) / 10);
+        u32 v1 = RomLanguage_IsGerman() ? v0->unk_08 : (((v0->unk_08 * 1000) / 254 + 5) / 10);
 
         StringTemplate_SetNumber(param1, 2, v1 / 10, 3, PADDING_MODE_NONE, CHARSET_MODE_EN);
         StringTemplate_SetNumber(param1, 3, v1 % 10, 1, PADDING_MODE_NONE, CHARSET_MODE_EN);

@@ -11,6 +11,7 @@
 #include "sprite_system.h"
 
 #include "res/graphics/battle/sprites.naix"
+#include "port/battle_backdrop.h"
 
 static const SpriteTemplate sTerrainSpriteTemplates[] = {
     {
@@ -183,6 +184,9 @@ void Terrain_CreateSprite(Terrain *terrain)
 
     terrain->managedSprite = SpriteSystem_NewSprite(spriteSys, spriteMan, spriteTemplate);
     Sprite_TickFrame(terrain->managedSprite->sprite);
+    if (BattleBackdrop_HasPicture()) { // the picture has its own bases
+        ManagedSprite_SetDrawFlag(terrain->managedSprite, FALSE);
+    }
 }
 
 void Terrain_DeleteSprite(Terrain *terrain)
@@ -224,7 +228,7 @@ void Terrain_SetVisibility(Terrain *terrain, BOOL draw)
         return;
     }
 
-    ManagedSprite_SetDrawFlag(terrain->managedSprite, draw);
+    ManagedSprite_SetDrawFlag(terrain->managedSprite, draw && !BattleBackdrop_HasPicture());
 }
 
 void Terrain_Init(Terrain *terrain, BattleSystem *battleSys, u16 side, int terrainType)

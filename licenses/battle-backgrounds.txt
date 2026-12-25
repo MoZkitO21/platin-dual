@@ -1,0 +1,20 @@
+Battle backgrounds in Platin Dual
+=================================
+The painted battle backgrounds (src/port/battle_backdrop_data.inc) are the work of the artists
+below. They were scaled, cropped, reduced to 112 colors and given palettes for the day, the
+evening and the night.
+
+The CFRU team (Complete Fire Red Upgrade): "Credits go to all CFRU folks"
+  BG_Snow, BG_Gym, BG_Spooky, BG_Indoor, BG_Cave_TormaDepths, BG_Mountain, BG_Pond
+  https://github.com/Skeli789/Complete-Fire-Red-Upgrade
+  https://github.com/Shiny-Miner/CFRU-expansion
+
+Leob0505 (Zelda Minish Quest, partly on top of CFRU's)
+  water, plain, forest_from_cfru, building
+
+Both come from Team Aqua's Asset Repo, whose README says that all assets are free to use and to
+edit by default, with credit to their artists:
+  https://github.com/Pawkkie/Team-Aquas-Asset-Repo
+
+If one of these is yours and you'd rather not have it here, please open an issue: it will be
+removed.

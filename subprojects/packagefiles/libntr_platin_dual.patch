@@ -1,0 +1,2443 @@
+diff --git a/include/simulator/config/sim_config.h b/include/simulator/config/sim_config.h
+index b5d3776..5c32124 100644
+--- a/include/simulator/config/sim_config.h
++++ b/include/simulator/config/sim_config.h
+@@ -33,6 +33,7 @@ typedef struct {
+ 
+     // Joystick keys
+     int joyAxisDeadzone;
++    int leftStickDpad; // the left stick also works as the D-pad (unless one of its axes is bound)
+     int aJoyKey;
+     int bJoyKey;
+     int xJoyKey;
+diff --git a/include/simulator/g3_draw.h b/include/simulator/g3_draw.h
+index 8c2a314..48d1add 100644
+--- a/include/simulator/g3_draw.h
++++ b/include/simulator/g3_draw.h
+@@ -6,6 +6,10 @@
+ 
+ #define G3_DRAW_MAX_VERTS 12000
+ 
++// The 3D framebuffer's stencil: this bit once anything was drawn at the pixel; the bits below say
++// what translucent polygon was the last there (G3SIM_DrawItems), 0 for none
++#define G3SIM_STENCIL_DRAWN 0x80
++
+ typedef struct {
+ 	//Position
+ 	GLfloat x;
+@@ -31,7 +35,11 @@ void G3SIM_DrawArray();
+ void G3SIM_DrawCleanUp();
+ void G3SIM_DrawInit();
+ void G3SIM_FlushArray();
+-void G3SIM_DrawItems();
++// On a wide screen, what the battle's text box hides (the Pokemon's lower ends) stays hidden beside
++// it too: left and right of the box (columns of the 3D framebuffer) no polygon goes below its top
++// row. The particles do (SIM_SetParticles). top 0: no cut
++void G3SIM_SetCutBeside(float top, float left, float right, float bottom);
++BOOL G3SIM_DrawItems(); // TRUE: the scene's colours are to be multiplied by their alpha now
+ u64 G3SIM_TakeSubmitNs(); // time spent issuing 3D draws since the last call
+ u32 G3SIM_TakeDrawCount(); // 3D draw calls since the last call
+ u32 G3SIM_DrawSerial(); // 3D draw calls so far (wraps): changes when anything new is drawn
+diff --git a/include/simulator/g3_handler.h b/include/simulator/g3_handler.h
+index 5658147..e5dad7c 100644
+--- a/include/simulator/g3_handler.h
++++ b/include/simulator/g3_handler.h
+@@ -45,6 +45,7 @@ typedef struct {
+     float alpha;
+     u8 alphaInt;
+     u8 polygonId;
++    u8 particle; // SIM_SetParticles
+ } G3SIM_PolygonAttr_t;
+ 
+ typedef struct {
+diff --git a/include/simulator/sim.h b/include/simulator/sim.h
+index fa8a06e..ebf6912 100644
+--- a/include/simulator/sim.h
++++ b/include/simulator/sim.h
+@@ -137,6 +137,34 @@ void SIM_SetWidescreenScene(BOOL wide);
+ // drawn across the whole width from their tilemaps (a backdrop that scrolls), not only
+ // in the 4:3 middle. Default: neither (the game widens its camera; 2D stays 4:3).
+ void SIM_SetWidescreenSceneOptions(BOOL scale3D, u8 wideBgLayers);
++// The wide scene's sprites (main engine) may go on past the 4:3 middle's edges; graphics in
++// the given parts of object VRAM keep to an edge of the wide screen: side -1 left, 1 right,
++// 0 the nearer one. wide: FALSE, TRUE (a battle's: beside its text box, the middle's last 48
++// rows, they and the 3D scene end), SIM_WIDE_SPRITES_ALL (they go on there) or
++// SIM_WIDE_SPRITES_SPREAD (that, and each one's place on the DS screen is spread over the width)
++#define SIM_WIDE_SPRITES_ALL 2
++#define SIM_WIDE_SPRITES_SPREAD 3
++void SIM_SetWideSprites(BOOL wide);
++typedef struct {
++    u32 start;
++    u32 size;
++    int side;
++} SIM_WideSpriteAnchor;
++void SIM_SetWideSpriteAnchors(const SIM_WideSpriteAnchor *anchors, int count);
++// Main-engine BG layers (bit n: BGn) stretched from the 4:3 middle over the whole wide screen
++void SIM_SetWideStretchLayers(u8 layers);
++// The 3D polygons drawn while this is on are particles (lib/spl): in a frame with any, the
++// translucent polygons are blended just as on the DS (G3SIM_DrawItems)
++void SIM_SetParticles(BOOL particles);
++// A picture in place of the main engine's 256-color text layers BG2 and BG3: one byte per
++// pixel, an index in the BG palette. It's drawn across the screen, wide or not, following
++// the layer's scroll; (anchorX, anchorY) in it goes as near as can be to (192, 88) on the
++// DS screen. The pixels must stay there. NULL: no picture.
++void SIM_SetBackdropPicture(const u8 *pixels, int width, int height, int anchorX, int anchorY);
++// H-blank DMA: 'size' bytes from src go to dest at every line of the frames until it's stopped,
++// if dest is one of the BG scroll registers (FALSE: it isn't, nothing is set up)
++BOOL SIM_SetHBlankDma(u32 dmaNo, const void *src, void *dest, u32 size);
++void SIM_StopHBlankDma(u32 dmaNo);
+ BOOL SIM_IsWidescreenActive(void);
+ float SIM_WidescreenRatio(void);
+ 
+diff --git a/include/simulator/sim_backup.h b/include/simulator/sim_backup.h
+index cdcd5ed..4a7a2ee 100644
+--- a/include/simulator/sim_backup.h
++++ b/include/simulator/sim_backup.h
+@@ -26,6 +26,8 @@ BOOL SIM_Backup_Read(u32 src, void *dst, u32 len);
+ 
+ // Writes len bytes at offset dst and flushes them to storage before returning.
+ BOOL SIM_Backup_Write(u32 dst, const void *src, u32 len);
++// Whether the last write reached the file: a full or read-only storage must not look saved
++BOOL SIM_Backup_LastWriteOk(void);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/include/simulator/sim_shaders.hpp b/include/simulator/sim_shaders.hpp
+index 39dea7e..a69d88d 100644
+--- a/include/simulator/sim_shaders.hpp
++++ b/include/simulator/sim_shaders.hpp
+@@ -10,6 +10,9 @@ extern const char * G3FragmentShader;
+ extern const char * G3EdgeVertexShader;
+ extern const char * G3EdgeFragmentShader;
+ 
++// Multiplies the finished 3D frame's colours by their alpha (with the edge pass's vertex shader)
++extern const char * G3AlphaFragmentShader;
++
+ extern const char * G2VertexShader;
+ extern const char * G2FragmentShader;
+ 
+diff --git a/include/simulator/sim_texture_packs.h b/include/simulator/sim_texture_packs.h
+index aa9d84c..0bdc583 100644
+--- a/include/simulator/sim_texture_packs.h
++++ b/include/simulator/sim_texture_packs.h
+@@ -31,6 +31,14 @@ int SIM_TexturePacks_DumpedCount(void);   // saved this session
+ const char *SIM_TexturePacks_LoadDir(void);
+ const char *SIM_TexturePacks_DumpDir(void);
+ 
++// Pictures a game's port makes itself, at any size: what's drawn with a 16-bit colour
++// texture (GX_TEXFMT_DIRECT) at SIM_OVERRIDE_TEXTURE_ADDR + slot * 8, an address none can
++// be at, gets the slot's picture. It's RGBA8, rows top to bottom, and has to stay in place
++// until the next call for the slot.
++#define SIM_OVERRIDE_TEXTURE_ADDR  0x7FF00
++#define SIM_OVERRIDE_TEXTURE_COUNT 8
++void SIM_SetOverrideTexture(int slot, const u8 *rgba, int width, int height);
++
+ #ifdef __cplusplus
+ }
+ 
+diff --git a/libraries/mi/src/mi_dma.c b/libraries/mi/src/mi_dma.c
+index 165e004..54ac8ef 100644
+--- a/libraries/mi/src/mi_dma.c
++++ b/libraries/mi/src/mi_dma.c
+@@ -6,6 +6,7 @@
+ #include <string.h>
+ #include <nitro/hw/X86/mmap_main.h>
+ #include <simulator/assert.h>
++#include <simulator/sim.h>
+ #endif
+ 
+ #if SDK_VERSION_MAJOR == 5
+@@ -826,6 +827,9 @@ void MI_WaitDma (u32 dmaNo)
+ 
+ void MI_StopDma (u32 dmaNo)
+ {
++    #ifdef SDK_PORT
++    SIM_StopHBlankDma(dmaNo);
++    #endif
+     OSIntrMode enabled = OS_DisableInterrupts();
+     vu16 * dmaCntp = &((vu16 *)REG_DMA0SAD_ADDR)[dmaNo * 6 + 5];
+ 
+diff --git a/libraries/mi/src/mi_dma_hblank.c b/libraries/mi/src/mi_dma_hblank.c
+index 835849c..86c378f 100644
+--- a/libraries/mi/src/mi_dma_hblank.c
++++ b/libraries/mi/src/mi_dma_hblank.c
+@@ -80,15 +80,20 @@ void MI_HBlankDmaCopy16If (u32 dmaNo, const void * src, void * dest, u32 size)
+ }
+ #elif defined(SDK_PORT)
+ #include <nitro.h>
++#include <simulator/sim.h>
+ #include "../include/mi_dma.h"
+ void MI_HBlankDmaCopy32(u32 dmaNo, const void *src, void *dest, u32 size)
+ {
+-    memcpy(dest, src, size);
++    if (!SIM_SetHBlankDma(dmaNo, src, dest, size)) {
++        memcpy(dest, src, size);
++    }
+ }
+ 
+ void MI_HBlankDmaCopy16(u32 dmaNo, const void *src, void *dest, u32 size)
+ {
+-    memcpy(dest, src, size);
++    if (!SIM_SetHBlankDma(dmaNo, src, dest, size)) {
++        memcpy(dest, src, size);
++    }
+ }
+ 
+ void MI_HBlankDmaCopy32If(u32 dmaNo, const void *src, void *dest, u32 size)
+diff --git a/libraries/mi/src/mi_memory.c b/libraries/mi/src/mi_memory.c
+index 89931e3..c818b43 100644
+--- a/libraries/mi/src/mi_memory.c
++++ b/libraries/mi/src/mi_memory.c
+@@ -98,7 +98,12 @@ void MI_Copy16B(const void* pSrc, void* pDest)
+ void MIi_CpuClear32( u32 data, void *destp, u32 size )
+ {
+     SIM_assert_msg(size < HW_MAIN_MEM_MAIN_SIZE, "Attempt to call MIi_CpuClear32 with a size of %d bytes, which is larger than the DS memory.", size);
+-    memset( destp, data, size );
++    // (memset would repeat the lowest byte)
++    u32 i;
++    for (i = 0; i + 4 <= size; i += 4) {
++        memcpy( (u8 *)destp + i, &data, 4 );
++    }
++    memset( (u8 *)destp + i, data, size - i );
+ }
+ 
+ void MIi_CpuCopy32( const void *srcp, void *destp, u32 size )
+diff --git a/libraries/sim/src/config/sim_config.c b/libraries/sim/src/config/sim_config.c
+index 2806d62..8b5b0e6 100644
+--- a/libraries/sim/src/config/sim_config.c
++++ b/libraries/sim/src/config/sim_config.c
+@@ -155,6 +155,9 @@ static int IniHandler(void* user, const char* section, const char* name,
+     if(MATCH("PAD", "JoyAxisDeadzone")) {
+         config->padSettings.joyAxisDeadzone = atoi(value);
+     }
++    if(MATCH("PAD", "LeftStickDpad")) {
++        config->padSettings.leftStickDpad = StringToBool(value);
++    }
+     if(MATCH("PAD", "AKey")) {
+         config->padSettings.aKey = atoi(value);
+     }
+@@ -453,7 +456,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
+     aConfig->capFrameRate = TRUE;
+     aConfig->perfOverlay = FALSE;
+     aConfig->antiAliasing = 0;
+-    aConfig->widescreen = FALSE;
++    aConfig->widescreen = TRUE;
+     aConfig->texturePacks = TRUE;
+     aConfig->dumpTextures = FALSE;
+     aConfig->edgeMarking = TRUE;
+@@ -465,6 +468,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
+     aConfig->masterVolume = 127;
+ 
+     aConfig->padSettings.joyAxisDeadzone = 32767 / 4;
++    aConfig->padSettings.leftStickDpad = TRUE;
+     aConfig->padSettings.aKey = SDLK_z;
+     aConfig->padSettings.bKey = SDLK_x;
+     aConfig->padSettings.xKey = SDLK_c;
+@@ -589,6 +593,7 @@ void SIM_Config_SaveConfigFile(SIM_config_type * aConfig)
+ 
+     fprintf(configFile, "[PAD]\n");
+     fprintf(configFile, "JoyAxisDeadzone=%d\n", aConfig->padSettings.joyAxisDeadzone);
++    fprintf(configFile, "LeftStickDpad=%s\n", BoolToString(aConfig->padSettings.leftStickDpad));
+     fprintf(configFile, "AKey=%d\n", aConfig->padSettings.aKey);
+     fprintf(configFile, "BKey=%d\n", aConfig->padSettings.bKey);
+     fprintf(configFile, "XKey=%d\n", aConfig->padSettings.xKey);
+diff --git a/libraries/sim/src/fireflower/nds-extract.cpp b/libraries/sim/src/fireflower/nds-extract.cpp
+index 01496ec..4ce60c4 100644
+--- a/libraries/sim/src/fireflower/nds-extract.cpp
++++ b/libraries/sim/src/fireflower/nds-extract.cpp
+@@ -179,6 +179,60 @@ int SIM_NDSExtract(std::string ndsFilePath){
+ 	return SIM_NDSExtractTo(ndsFilePath, fs::current_path().string());
+ }
+ 
++// The German Platinum keeps some graphics in folders of its own (resource/ger); the game's code
++// is the US one's and looks for them where the US ROM has them
++static const char *const kGermanFiles[][2] = {
++	{"resource/ger/bag/bag_gra.narc", "graphic/bag_gra.narc"},
++	{"resource/ger/bag/pl_bag_gra.narc", "graphic/pl_bag_gra.narc"},
++	{"resource/ger/battle_graphic/batt_obj.narc", "battle/graphic/batt_obj.narc"},
++	{"resource/ger/battle_graphic/pl_batt_obj.narc", "battle/graphic/pl_batt_obj.narc"},
++	{"resource/ger/b_plist/b_plist_gra.narc", "battle/graphic/b_plist_gra.narc"},
++	{"resource/ger/b_plist/pl_b_plist_gra.narc", "battle/graphic/pl_b_plist_gra.narc"},
++	{"resource/ger/vs_demo/vs_demo_gra.narc", "battle/graphic/vs_demo_gra.narc"},
++	{"resource/ger/contest_graphic/contest_bg.narc", "contest/graphic/contest_bg.narc"},
++	{"resource/ger/contest_graphic/contest_obj.narc", "contest/graphic/contest_obj.narc"},
++	{"resource/ger/nameinput/namein.narc", "data/namein.narc"},
++	{"resource/ger/opening_demo/op_demo.narc", "demo/title/op_demo.narc"},
++	{"resource/ger/slot/slot.narc", "data/slot.narc"},
++	{"resource/ger/title/titledemo.narc", "demo/title/titledemo.narc"},
++	{"resource/ger/pokemon_trade/fld_trade.narc", "fielddata/pokemon_trade/fld_trade.narc"},
++	{"resource/ger/box/box.narc", "graphic/box.narc"},
++	{"resource/ger/dress_up_graphic/imageclip.narc", "graphic/imageclip.narc"},
++	{"resource/ger/mysterycard/mystery.narc", "graphic/mystery.narc"},
++	{"resource/ger/nutmixer/nutmixer.narc", "graphic/nutmixer.narc"},
++	{"resource/ger/pokelist/plist_gra.narc", "graphic/plist_gra.narc"},
++	{"resource/ger/pokelist/pl_plist_gra.narc", "graphic/pl_plist_gra.narc"},
++	{"resource/ger/p_status/pl_pst_gra.narc", "graphic/pl_pst_gra.narc"},
++	{"resource/ger/p_status/pst_gra.narc", "graphic/pst_gra.narc"},
++	{"resource/ger/poketch/poketch.narc", "graphic/poketch.narc"},
++	{"resource/ger/touch_subwindow/touch_subwindow.narc", "graphic/touch_subwindow.narc"},
++	{"resource/ger/trainer_case/trainer_case.narc", "graphic/trainer_case.narc"},
++	{"resource/ger/batt_rec/batt_rec_gra.narc", "resource/eng/batt_rec/batt_rec_gra.narc"},
++	{"resource/ger/frontier_graphic/frontier_bg.narc", "resource/eng/frontier_graphic/frontier_bg.narc"},
++	{"resource/ger/frontier_graphic/frontier_obj.narc", "resource/eng/frontier_graphic/frontier_obj.narc"},
++	{"resource/ger/pms_aikotoba/pms_aikotoba.narc", "resource/eng/pms_aikotoba/pms_aikotoba.narc"},
++	{"resource/ger/scratch/scratch.narc", "resource/eng/scratch/scratch.narc"},
++	{"resource/ger/wifi_lobby_minigame/wlmngm_tool.narc", "resource/eng/wifi_lobby_minigame/wlmngm_tool.narc"},
++	{"resource/ger/zukan/zukan.narc", "resource/eng/zukan/zukan.narc"},
++};
++
++static void MoveGermanFiles(const fs::path &dir) {
++	std::error_code error;
++	if (!fs::exists(dir / "resource/ger", error)) {
++		return;
++	}
++	for (const auto &file : kGermanFiles) {
++		if (!fs::exists(dir / file[0], error)) {
++			continue;
++		}
++		fs::create_directories((dir / file[1]).parent_path(), error);
++		fs::rename(dir / file[0], dir / file[1], error);
++		if (error) {
++			std::cout << DERROR << "Failed to move " << file[0] << ": " << error.message() << std::endl;
++		}
++	}
++}
++
+ int SIM_NDSExtractTo(std::string ndsFilePath, std::string outputDir){
+ 	fs::path ndsInputPath(ndsFilePath);
+ 	fs::path fsOutputPath = outputDir;
+@@ -588,6 +642,7 @@ int SIM_NDSExtractTo(std::string ndsFilePath, std::string outputDir){
+ 
+ 	NDSDirectory rootDir = buildFntTree((rom.data() + (fntOffset)), 0xF000, fntSize);
+ 	dumpFntTree(rom, rootDir, dataPath, fatOffset);
++	MoveGermanFiles(dataPath);
+ 
+ 	std::cout << DINFO << "Done" << std::endl;
+ 
+diff --git a/libraries/sim/src/g3_draw.cpp b/libraries/sim/src/g3_draw.cpp
+index 94342cc..4def5f1 100644
+--- a/libraries/sim/src/g3_draw.cpp
++++ b/libraries/sim/src/g3_draw.cpp
+@@ -47,6 +47,16 @@ static SIM::G3::TextureCache sTextureCache;
+ static g3_draw_item_t s_G3DrawItemList[G3_DRAW_MAX_ITEMS];
+ static u32 s_G3DrawItemListCount = 0;
+ 
++static float sCutBeside[4];
++
++void G3SIM_SetCutBeside(float top, float left, float right, float bottom)
++{
++	sCutBeside[0] = top;
++	sCutBeside[1] = left;
++	sCutBeside[2] = right;
++	sCutBeside[3] = bottom;
++}
++
+ static u32 s_G3DrawCurVertIdx = 0;
+ static GLuint s_G3DrawVertexArray;
+ static GLuint s_G3DrawVertexBuffer;
+@@ -153,6 +163,12 @@ static GLint G3SIM_Uniform(const char *name)
+ 	return location;
+ }
+ 
++static void G3SIM_ApplyCutBeside(bool particle)
++{
++	glProgramUniform4f(g3shaderProgramID, G3SIM_Uniform("cutBeside"), particle ? 0.0f : sCutBeside[0], sCutBeside[1],
++		sCutBeside[2], !particle ? sCutBeside[3] : sCutBeside[0] > 0.0f ? -sCutBeside[3] : 0.0f);
++}
++
+ void G3SIM_AddVtx(G3SIM_Vertex_t * vtx)
+ {
+ 	memcpy(&s_G3DrawVerts[s_G3DrawCurVertIdx], vtx, sizeof(G3SIM_Vertex_t));
+@@ -236,6 +252,64 @@ void G3SIM_DrawInit()
+ 	glDisableVertexAttribArray(2);
+ }
+ 
++// Pictures the port makes itself (simulator/sim_texture_packs.h)
++typedef struct {
++	const u8 * rgba;
++	int width;
++	int height;
++	bool changed;
++	GLuint textureId;
++	int textureWidth;
++	int textureHeight;
++} g3_override_texture_t;
++
++static g3_override_texture_t s_overrideTextures[SIM_OVERRIDE_TEXTURE_COUNT];
++
++extern "C" void SIM_SetOverrideTexture(int slot, const u8 *rgba, int width, int height)
++{
++	if (slot < 0 || slot >= SIM_OVERRIDE_TEXTURE_COUNT) {
++		return;
++	}
++	s_overrideTextures[slot].rgba = rgba;
++	s_overrideTextures[slot].width = width;
++	s_overrideTextures[slot].height = height;
++	s_overrideTextures[slot].changed = true;
++}
++
++// Binds the picture the current texture settings stand for; 0 if it's an ordinary texture
++static GLuint G3SIM_BindOverrideTexture()
++{
++	if (s_texImageParam.textureFormat != GX_TEXFMT_DIRECT || s_texImageParam.textureOffset < SIM_OVERRIDE_TEXTURE_ADDR) {
++		return 0;
++	}
++	u32 slot = (s_texImageParam.textureOffset - SIM_OVERRIDE_TEXTURE_ADDR) >> 3;
++	if (slot >= SIM_OVERRIDE_TEXTURE_COUNT || s_overrideTextures[slot].rgba == nullptr) {
++		return 0;
++	}
++	g3_override_texture_t * tex = &s_overrideTextures[slot];
++
++	glActiveTexture(GL_TEXTURE0);
++	if (tex->textureId == 0) {
++		glGenTextures(1, &tex->textureId);
++		glBindTexture(GL_TEXTURE_2D, tex->textureId);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++	} else {
++		glBindTexture(GL_TEXTURE_2D, tex->textureId);
++	}
++	if (tex->changed) {
++		tex->changed = false;
++		if (tex->textureWidth != tex->width || tex->textureHeight != tex->height) {
++			tex->textureWidth = tex->width;
++			tex->textureHeight = tex->height;
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex->width, tex->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex->rgba);
++		} else {
++			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex->width, tex->height, GL_RGBA, GL_UNSIGNED_BYTE, tex->rgba);
++		}
++	}
++	return tex->textureId;
++}
++
+ static void G3SIM_FlushArrayInner();
+ 
+ void G3SIM_FlushArray()
+@@ -258,8 +332,16 @@ static void G3SIM_FlushArrayInner()
+ 
+ 	u8 * texBuf = nullptr;
+ 	std::shared_ptr<SIM::G3::Texture> texture = nullptr;
++	GLuint overrideTextureId = G3SIM_BindOverrideTexture();
+ 
+-	if( s_texImageParam.textureFormat != GX_TEXFMT_NONE )
++	if( overrideTextureId != 0 )
++	{
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		glProgramUniform1i(g3shaderProgramID, G3SIM_Uniform("myTexture"), 0);
++		glProgramUniform1i(g3shaderProgramID, G3SIM_Uniform("useTexture"), 1);
++	}
++	else if( s_texImageParam.textureFormat != GX_TEXFMT_NONE )
+ 	{
+ 		GLuint g3TextureId;
+ 		u8 * vramTex = (u8*)((uPtr)getTextureVramBank() + s_texImageParam.textureOffset);
+@@ -404,7 +486,7 @@ static void G3SIM_FlushArrayInner()
+ 		float fogRedF = (float)fogRed / 32.0f;
+ 		float fogGreenF = (float)fogGreen / 32.0f;
+ 		float fogBlueF = (float)fogBlue / 32.0f;
+-		float fogAlphaF = (float)fogAlpha / 32.0f;
++		float fogAlphaF = (float)fogAlpha / 31.0f; // 31 is opaque
+ 		glProgramUniform4f(g3shaderProgramID, fogColorLoc, fogRedF, fogGreenF, fogBlueF, fogAlphaF);
+ 
+ 
+@@ -436,7 +518,7 @@ static void G3SIM_FlushArrayInner()
+ 		( s_texImageParam.textureFormat == GX_TEXFMT_A3I5 
+ 	   || s_texImageParam.textureFormat == GX_TEXFMT_A5I3
+ 	   || s_curPolygonAttr.alpha < 0.99f )
+-	 && s_G3DrawCurVertIdx != 0) {
++	 && s_G3DrawCurVertIdx != 0 && s_G3DrawItemListCount < G3_DRAW_MAX_ITEMS) {
+ 		g3_draw_item_t * item = &s_G3DrawItemList[s_G3DrawItemListCount];
+ 
+ 		memset(item, 0, sizeof(g3_draw_item_t));
+@@ -444,7 +526,7 @@ static void G3SIM_FlushArrayInner()
+ 
+ 		if(s_texImageParam.textureFormat != GX_TEXFMT_NONE) {
+ 			//Allocate and store off the texture
+-			item->textureId = texture->GetTextureID();
++			item->textureId = overrideTextureId != 0 ? overrideTextureId : texture->GetTextureID();
+ 		} else {
+ 			item->textureId = 0;
+ 		}
+@@ -463,6 +545,7 @@ static void G3SIM_FlushArrayInner()
+ 		s_G3DrawItemListCount++;
+ 	} else {
+ 		glProgramUniform1f(g3shaderProgramID, G3SIM_Uniform("polygonId"), (float)s_curPolygonAttr.polygonId);
++		G3SIM_ApplyCutBeside(s_curPolygonAttr.particle != 0);
+ 		G3SIM_DrawArray();
+ 	}
+ 
+@@ -472,14 +555,71 @@ static void G3SIM_FlushArrayInner()
+ 	#endif
+ }
+ 
+-void G3SIM_DrawItems()
++static void G3SIM_DrawItemVerts(const g3_draw_item_t * item)
++{
++	glDrawArrays(GL_TRIANGLES,0, item->vertsCount);
++	sG3Draws++;
++	sG3DrawSerial++;
++}
++
++// Draws an item of a frame with particles as the DS does. Particles lie over each other, often at
++// the same depth, and their edges are soft: a translucent pixel leaves the depth as it was (one
++// that set it would cut its whole square out of those drawn after it). It isn't blended with a
++// pixel of the same polygon ID. Over nothing it's kept as it is, for the 2D pass to blend; over
++// another pixel the two are blended and the higher alpha stays, so a cloud of many particles is no
++// denser than its densest one. The colours aren't multiplied by their alpha on the way: that comes
++// after the last item (G3MultiplyAlpha).
++static void G3SIM_DrawItemBlended(const g3_draw_item_t * item, int id)
++{
++	const GLint alphaPassLoc = G3SIM_Uniform("alphaPass");
++	const u8 format = item->texImageParam.textureFormat;
++	int alphaPass = 0;
++
++	if(item->polygonAttr.particle) {
++		if((format == GX_TEXFMT_A3I5 || format == GX_TEXFMT_A5I3) && item->polygonAttr.alpha > 0.99f) {
++			// Its opaque texels make opaque pixels, with a depth
++			glProgramUniform1i(g3shaderProgramID, alphaPassLoc, 1);
++			G3SIM_DrawItemVerts(item);
++			alphaPass = 2;
++		}
++		glDepthMask(GL_FALSE);
++	}
++	glProgramUniform1i(g3shaderProgramID, alphaPassLoc, alphaPass);
++
++	// Over nothing
++	glStencilFunc(GL_NOTEQUAL, G3SIM_STENCIL_DRAWN | id, G3SIM_STENCIL_DRAWN);
++	glBlendFunc(GL_ONE, GL_ZERO);
++	G3SIM_DrawItemVerts(item);
++
++	// Over another pixel
++	glStencilFunc(GL_NOTEQUAL, G3SIM_STENCIL_DRAWN | id, G3SIM_STENCIL_DRAWN - 1);
++	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
++	glBlendEquationSeparate(GL_FUNC_ADD, GL_MAX);
++	G3SIM_DrawItemVerts(item);
++
++	glBlendEquation(GL_FUNC_ADD);
++	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++	glStencilFunc(GL_ALWAYS, G3SIM_STENCIL_DRAWN, 0xFF);
++	glDepthMask(GL_TRUE);
++	glProgramUniform1i(g3shaderProgramID, alphaPassLoc, 0);
++}
++
++BOOL G3SIM_DrawItems()
+ {
+ 	//TODO sort the items by Z coordinate
+ 
++	bool particles = false;
++	for(int i=0; i<s_G3DrawItemListCount && !particles; i++) {
++		particles = s_G3DrawItemList[i].polygonAttr.particle != 0;
++	}
++	// The culling and depth test in use are the last polygons', not the particles'
++	const bool cullFace = particles && glIsEnabled(GL_CULL_FACE);
++	int otherId = 0;
+ 
+ 	//Draws all the translucent objects that were deferred to the end of the frame.
+ 	for(int i=0; i<s_G3DrawItemListCount; i++) {
+ 		g3_draw_item_t * item = &s_G3DrawItemList[i];
++		const bool particle = item->polygonAttr.particle != 0;
+ 		if(item->textureId != 0){
+ 			glActiveTexture(GL_TEXTURE0);
+ 			glBindTexture(GL_TEXTURE_2D, item->textureId);
+@@ -489,14 +629,20 @@ void G3SIM_DrawItems()
+ 			glProgramUniform1i(g3shaderProgramID, G3SIM_Uniform("useTexture") , 0);
+ 		}
+ 
+-		if(item->texImageParam.flipS)
++		if(particle && !item->texImageParam.repeatS)
++		{
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		} else if(item->texImageParam.flipS)
+ 		{
+ 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
+ 		} else {
+ 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+ 		}
+ 
+-		if(item->texImageParam.flipT)
++		if(particle && !item->texImageParam.repeatT)
++		{
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		} else if(item->texImageParam.flipT)
+ 		{
+ 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
+ 		} else {
+@@ -508,13 +654,25 @@ void G3SIM_DrawItems()
+ 		glProgramUniform1i(g3shaderProgramID, polygonModeLoc, item->polygonAttr.polygonMode);
+ 		// Edge marking: the polygon ID its opaque texels give (A3I5, A5I3 at full alpha)
+ 		glProgramUniform1f(g3shaderProgramID, G3SIM_Uniform("polygonId"), (float)item->polygonAttr.polygonId);
++		G3SIM_ApplyCutBeside(particle);
+ 
+ 		glBindVertexArray(s_G3DrawVertexArray);
+ 		glBindBuffer(GL_ARRAY_BUFFER, s_G3DrawVertexBuffer);
+ 		G3SIM_UploadVerts(item->verts, item->vertsCount);
+-		glDrawArrays(GL_TRIANGLES,0, item->vertsCount);
+-		sG3Draws++;
+-		sG3DrawSerial++;
++		if(!particles) {
++			G3SIM_DrawItemVerts(item);
++		} else if(particle) {
++			glDisable(GL_CULL_FACE);
++			glDepthFunc(item->polygonAttr.depthTest ? GL_LEQUAL : GL_LESS);
++			G3SIM_DrawItemBlended(item, item->polygonAttr.polygonId + 1);
++			glDepthFunc(s_curPolygonAttr.depthTest ? GL_LEQUAL : GL_LESS);
++			if(cullFace) {
++				glEnable(GL_CULL_FACE);
++			}
++		} else {
++			// (after the particles' 1 to 64)
++			G3SIM_DrawItemBlended(item, 65 + otherId++ % 63);
++		}
+ 
+ 		free(item->verts);
+ 	}
+@@ -525,4 +683,5 @@ void G3SIM_DrawItems()
+ 	if (SIM::TexturePacks::TakeChanged()) {
+ 		sTextureCache.Clear();
+ 	}
++	return particles ? TRUE : FALSE;
+ }
+\ No newline at end of file
+diff --git a/libraries/sim/src/g3_handler.cpp b/libraries/sim/src/g3_handler.cpp
+index 59cc18a..7b0f39d 100644
+--- a/libraries/sim/src/g3_handler.cpp
++++ b/libraries/sim/src/g3_handler.cpp
+@@ -714,7 +714,7 @@ void G3SIM_DecodeTexA3I5(u8* vramTex, u16* colorAddr, u8* out, u32 s, u32 t)
+ 			texOffset++;
+ 			out[texOffset] = b;
+ 			texOffset++;
+-			out[texOffset] = alpha * 8;
++			out[texOffset] = (alpha * 255 + 15) / 31; // 31 is opaque
+ 			texOffset++;
+             vramTex++;
+         }
+@@ -752,7 +752,7 @@ void G3SIM_DecodeTexA5I3(u8* vramTex, u16* colorAddr, u8* out, u32 s, u32 t)
+ 			texOffset++;
+ 			out[texOffset] = b;
+ 			texOffset++;
+-			out[texOffset] = alpha*8;
++			out[texOffset] = (alpha * 255 + 15) / 31; // 31 is opaque
+ 			texOffset++;
+             vramTex++;
+         }
+@@ -1387,6 +1387,15 @@ void G3SIM_Normal(u32 data)
+     s_g3CurColor[2] = (u8)(color[2] * 255.0f);
+ }
+ 
++extern "C" void SIM_SetParticles(BOOL particles)
++{
++    const u8 particle = particles != FALSE ? 1 : 0;
++    if(particle != s_curPolygonAttr.particle) {
++        G3SIM_FlushArray();
++        s_curPolygonAttr.particle = particle;
++    }
++}
++
+ //PolygonAttr
+ void G3SIM_PolygonAttr(u32 data)
+ {
+diff --git a/libraries/sim/src/shaders/g2_fragment.glsl b/libraries/sim/src/shaders/g2_fragment.glsl
+index 6f1bc95..be281ad 100644
+--- a/libraries/sim/src/shaders/g2_fragment.glsl
++++ b/libraries/sim/src/shaders/g2_fragment.glsl
+@@ -24,12 +24,46 @@ uniform float tex3dScaleS;
+ // whose width they use, holding only this screen (G2SIM_DrawBGWide)
+ uniform int wideBgMask;
+ uniform float wideBgScaleS;
++// The sprite layers are wide too, in the same kind of textures
++uniform int wideObj;
++// BG layers shown from a picture (bit n: BGn); pictureMap: screen to picture, scale and offset
++uniform int pictureMask;
++// BG layers stretched from 4:3 to the wide screen (bit n: BGn)
++uniform int stretchMask;
++uniform vec4 pictureMap[4];
++// The registers change between lines: lineTexture has each line's (sim_main.cpp's BindLineTexture).
++// Its windows go over the whole width, wide or not
++uniform int lineEffect;
++uniform sampler2D lineTexture;
+ 
+ smooth in vec2 fragTexCoord;
+ //uniform float inAlpha;
+ uniform float inMasterBrightFactor;
+ uniform int inMasterBrightMode;
+ out vec4 color;
++
++// A layer stretched over the wide screen. Many of the attacks' backgrounds end where the battle's
++// text box hides them: beside it they go on, mirrored at their last row
++vec4 stretched(sampler2D layer, bool besideBox)
++{
++    vec2 at = fragTexCoord;
++    if(besideBox) {
++        float row = (1.0 - fragTexCoord.t) * 384.0; // from the top
++        bool above = false;
++        for(int r = 138; r < 164; r++) {
++            bool drawn = textureLod(layer, vec2(at.s, 1.0 - (float(r) + 0.5) / 384.0), 0.0).a > 0.5;
++            if(above && !drawn) {
++                if(row >= float(r)) {
++                    at.t = 1.0 - (2.0 * float(r) - row) / 384.0;
++                }
++                break;
++            }
++            above = drawn;
++        }
++    }
++    return texture(layer, at);
++}
++
+ void main()
+ {
+     int oamsDrawn = 0;
+@@ -50,8 +84,40 @@ void main()
+     bool inside2d = c2d.s >= 0.0 && c2d.s <= 1.0;
+     vec4 none = vec4(0.0);
+     vec4 bgc[4];
++    int order[4];
++    int priorities[4];
++    for(int i=0; i<4; i++) {
++        order[i] = bgOrder[i];
++        priorities[i] = bgPriorities[i];
++    }
++    ivec4 lineEdges = ivec4(0);
++    ivec4 linePlanes = ivec4(63);
++    int lineFlags = 0;
++    float shift3d = 0.0;
++    if(lineEffect != 0) {
++        float down = (topScreen == 1 ? 1.0 - fragTexCoord.t : 0.5 - fragTexCoord.t) * 384.0;
++        int line = clamp(int(down), 0, 191);
++        lineEdges = ivec4(texelFetch(lineTexture, ivec2(0, line), 0) * 255.0 + 0.5);
++        linePlanes = ivec4(texelFetch(lineTexture, ivec2(1, line), 0) * 255.0 + 0.5);
++        ivec4 layers = ivec4(texelFetch(lineTexture, ivec2(2, line), 0) * 255.0 + 0.5);
++        ivec4 scroll = ivec4(texelFetch(lineTexture, ivec2(3, line), 0) * 255.0 + 0.5);
++        lineFlags = layers.r;
++        for(int i=0; i<4; i++) {
++            order[i] = (layers.g >> (2 * i)) & 3;
++            priorities[i] = (layers.b >> (2 * i)) & 3;
++        }
++        shift3d = float(scroll.g != 0 ? scroll.r - 256 : scroll.r) / 256.0;
++    }
+     if (bg0as3d != 0) {
+-        bgc[0] = texture(bgTexture[0], vec2(fragTexCoord.s * tex3dScaleS, fragTexCoord.t));
++        float at3d = fragTexCoord.s + shift3d;
++        bgc[0] = texture(bgTexture[0], vec2(at3d * tex3dScaleS, fragTexCoord.t));
++        if (at3d < 0.0 || at3d >= 1.0) {
++            bgc[0] = none;
++        }
++        // The 3D scene's colours are multiplied by their alpha (its blending, sim_main.cpp)
++        if (bgc[0].a > 0.0) {
++            bgc[0].rgb = min(bgc[0].rgb / bgc[0].a, vec3(1.0));
++        }
+     } else {
+         bgc[0] = inside2d ? texture(bgTexture[0], c2d) : none;
+     }
+@@ -62,15 +128,67 @@ void main()
+     bgc[1] = (wideBgMask & 2) != 0 ? texture(bgTexture[1], cWide) : (inside2d ? texture(bgTexture[1], c2d) : none);
+     bgc[2] = (wideBgMask & 4) != 0 ? texture(bgTexture[2], cWide) : (inside2d ? texture(bgTexture[2], c2d) : none);
+     bgc[3] = (wideBgMask & 8) != 0 ? texture(bgTexture[3], cWide) : (inside2d ? texture(bgTexture[3], c2d) : none);
++    // (the box's frame leaves three columns free at its sides, two rows above and below)
++    float up = (fragTexCoord.t - 0.5) * 384.0; // from the bottom
++    bool besideBox = up < 48.0 && (c2d.s < 3.0 / 256.0 || c2d.s > 253.0 / 256.0 || up < 2.0 || up > 46.0);
++    bool mirrored = besideBox && wideObj == 1; // (in a battle)
++    if ((stretchMask & 4) != 0) {
++        bgc[2] = stretched(bgTexture[2], mirrored);
++    }
++    if ((stretchMask & 8) != 0) {
++        bgc[3] = stretched(bgTexture[3], mirrored);
++    }
++    vec2 cScreen = vec2(fragTexCoord.s, (fragTexCoord.t - 0.5) * 2.0);
++    if ((pictureMask & 4) != 0) {
++        bgc[2] = texture(bgTexture[2], cScreen * pictureMap[2].xy + pictureMap[2].zw);
++    }
++    if ((pictureMask & 8) != 0) {
++        bgc[3] = texture(bgTexture[3], cScreen * pictureMap[3].xy + pictureMap[3].zw);
++    }
+     vec4 objc[4];
+-    objc[0] = inside2d ? texture(objTexture[0], c2d) : none;
+-    objc[1] = inside2d ? texture(objTexture[1], c2d) : none;
+-    objc[2] = inside2d ? texture(objTexture[2], c2d) : none;
+-    objc[3] = inside2d ? texture(objTexture[3], c2d) : none;
+-    vec4 objWin = inside2d ? texture(objWindowTexture, c2d) : none;
++    bool insideObj = inside2d;
++    vec2 cObj = c2d;
++    if (wideObj != 0) {
++        // (a battle's, 1: beside its text box they end where it hides them)
++        insideObj = wideObj != 1 || !besideBox;
++        cObj = cWide;
++    }
++    objc[0] = insideObj ? texture(objTexture[0], cObj) : none;
++    objc[1] = insideObj ? texture(objTexture[1], cObj) : none;
++    objc[2] = insideObj ? texture(objTexture[2], cObj) : none;
++    objc[3] = insideObj ? texture(objTexture[3], cObj) : none;
++    vec4 objWin = insideObj ? texture(objWindowTexture, cObj) : none;
++    bool effects = true;
++    if(lineEffect != 0) {
++        // What this line's windows show here: BG0-3, sprites, colour effects
++        int x = int(fragTexCoord.s * 256.0);
++        int right0 = (lineFlags & 8) != 0 ? 256 : lineEdges.g;
++        int right1 = (lineFlags & 16) != 0 ? 256 : lineEdges.a;
++        int planes = linePlanes.a;
++        if((lineFlags & 1) != 0 && (lineEdges.r <= right0 ? x >= lineEdges.r && x < right0 : x >= lineEdges.r || x < right0)) {
++            planes = linePlanes.r;
++        } else if((lineFlags & 2) != 0 && (lineEdges.b <= right1 ? x >= lineEdges.b && x < right1 : x >= lineEdges.b || x < right1)) {
++            planes = linePlanes.g;
++        } else if((lineFlags & 4) != 0 && objWin.a > 0.1) {
++            planes = linePlanes.b;
++        }
++        objWindowEnabled = false;
++        if((planes & 1) == 0) { bgc[0] = none; }
++        if((planes & 2) == 0) { bgc[1] = none; }
++        if((planes & 4) == 0) { bgc[2] = none; }
++        if((planes & 8) == 0) { bgc[3] = none; }
++        if((planes & 16) == 0) {
++            objc[0] = none;
++            objc[1] = none;
++            objc[2] = none;
++            objc[3] = none;
++        }
++        effects = (planes & 32) != 0;
++    }
++    int effect = effects ? (bldcnt >> 6) & 3 : 0;
+     for(int i=0; i<4; i++) {
+-        int bgNum = bgOrder[i];
+-        int curPrio = bgPriorities[bgNum];
++        int bgNum = order[i];
++        int curPrio = priorities[bgNum];
+         // Draw the OBJs that are at or below the current BG priority
+         for(int j=3-oamsDrawn; j>curPrio; j--) {
+             if(objc[j].a > 0.1) {
+@@ -94,16 +212,25 @@ void main()
+             }
+         }
+         // Draw the current bg
+-        if(bgc[bgNum].a > 0.1) {
++        bool is3d = bgNum == 0 && bg0as3d != 0;
++        if(bgc[bgNum].a > (is3d ? 0.02 : 0.1)) {
+             //Handle blending
+-            if( (((bldcnt >> 6) & 0x3) == 1) && ((bldcnt >> bgNum & 1) == 1) ){
++            if(is3d && bgc[0].a < 0.99 && ((bldcnt >> (8+currentBgDrawn)) & 1) == 1) {
++                // A translucent 3D pixel blends with a second target below it by its own alpha,
++                // whatever the effect and the first targets are: the battle's particles are
++                // drawn with no first target at all
++                vec3 below = backdropColor.rgb;
++                if(currentBgDrawn < 4) {
++                    below = bgc[currentBgDrawn].rgb;
++                } else if(currentBgDrawn == 4) {
++                    below = color.rgb;
++                }
++                color = vec4(mix(below, bgc[0].rgb, bgc[0].a), 1.0);
++                currentBgDrawn = bgNum;
++            } else if(!is3d && (effect == 1) && ((bldcnt >> bgNum & 1) == 1) ){
+                 // Alpha Blending Mode. bgNum is Target 1.
+                 float alphaA = min(16.0, float(bldalpha & 31)) / 16.0;
+                 float alphaB = min(16.0, float((bldalpha >> 8) & 31)) / 16.0;
+-                if(bgNum == 0 && bg0as3d != 0) {
+-                    alphaA = bgc[0].a;
+-                    alphaB = 1.0 - alphaA;
+-                }
+                 if((currentBgDrawn < 4) && (((bldcnt >> (8+currentBgDrawn)) & 1) == 1) ) {
+                     color.r = min(1.0, ((bgc[bgNum].r *alphaA) + (bgc[currentBgDrawn].r * alphaB)));
+                     color.g = min(1.0, ((bgc[bgNum].g *alphaA) + (bgc[currentBgDrawn].g * alphaB)));
+@@ -116,17 +243,19 @@ void main()
+                     color.g = min(1.0, ( (bgc[bgNum].g *alphaA) + color.g * alphaB) );
+                     color.b = min(1.0, ( (bgc[bgNum].b *alphaA) + color.b * alphaB) );
+                     color.a = 1.0;
++                    currentBgDrawn = bgNum;
+                 } else if((currentBgDrawn == 5) && (((bldcnt >> (8+currentBgDrawn)) & 1) == 1)) {
+                     // Alpha blending where the backdrop is the target
+                     color.r = min(1.0, ((bgc[bgNum].r *alphaA) + backdropColor.r * alphaB));
+                     color.g = min(1.0, ((bgc[bgNum].g *alphaA) + backdropColor.g * alphaB));
+                     color.b = min(1.0, ((bgc[bgNum].b *alphaA) + backdropColor.b * alphaB));
+                     color.a = 1.0;
++                    currentBgDrawn = bgNum;
+                 } else {
+                     color = bgc[bgNum];
+                     currentBgDrawn = bgNum;
+                 }
+-            } else if((((bldcnt >> 6) & 0x3) == 2) && ((bldcnt >> bgNum & 1) == 1)) {
++            } else if((effect == 2) && ((bldcnt >> bgNum & 1) == 1)) {
+                 // Brightness Increase Mode. bgNum is Target 1.
+                 float brightFactor = min(16.0, float(bldy & 31)) / 16.0;
+                 //color.r = min(1.0, ( bgc[bgNum].r + ((1.0 - bgc[bgNum].r)*brightFactor)) );
+@@ -137,7 +266,7 @@ void main()
+                 color.b = bgc[bgNum].b + (1.0 - bgc[bgNum].b)*brightFactor;
+                 color.a = 1.0;
+                 currentBgDrawn = bgNum;
+-            } else if((((bldcnt >> 6) & 0x3) == 3) && ((bldcnt >> bgNum & 1) == 1)) {
++            } else if((effect == 3) && ((bldcnt >> bgNum & 1) == 1)) {
+                 // Brightness Decrease Mode. bgNum is Target 1.
+                 float brightFactor = min(16.0, float(bldy & 31)) / 16.0;
+                 color.r = max(0.0, ( bgc[bgNum].r - ((bgc[bgNum].r)*brightFactor)) );
+diff --git a/libraries/sim/src/shaders/g2_vertex.glsl b/libraries/sim/src/shaders/g2_vertex.glsl
+index fc7a724..7ff6aec 100644
+--- a/libraries/sim/src/shaders/g2_vertex.glsl
++++ b/libraries/sim/src/shaders/g2_vertex.glsl
+@@ -8,6 +8,8 @@ smooth out vec2 fragTexCoord;
+ void main()
+ {
+     gl_Position = vec4(position.x, position.y, position.z, 1.);
+-    fragTexCoord = vec2(texCoord.x, texCoord.y);
++    // At 3.75x (960x720) some pixel centres lie exactly between two DS pixels: a nudge of
++    // 1/64 DS pixel makes them all pick the same one (no dotted lines)
++    fragTexCoord = vec2(texCoord.x + 1.0 / 16384.0, texCoord.y + 1.0 / 24576.0);
+ }
+ )""
+\ No newline at end of file
+diff --git a/libraries/sim/src/shaders/g3_alpha_fragment.glsl b/libraries/sim/src/shaders/g3_alpha_fragment.glsl
+new file mode 100644
+index 0000000..efa1d00
+--- /dev/null
++++ b/libraries/sim/src/shaders/g3_alpha_fragment.glsl
+@@ -0,0 +1,13 @@
++R""(
++#version 420 core
++
++// G3MultiplyAlpha's pass (sim_main.cpp): its blending alone changes the pixels
++layout(location = 0) out vec4 color;
++layout(location = 1) out vec4 attr;
++
++void main()
++{
++    color = vec4(0.0);
++    attr = vec4(0.0);
++}
++)""
+diff --git a/libraries/sim/src/shaders/g3_edge_fragment.glsl b/libraries/sim/src/shaders/g3_edge_fragment.glsl
+index 5006191..db672a3 100644
+--- a/libraries/sim/src/shaders/g3_edge_fragment.glsl
++++ b/libraries/sim/src/shaders/g3_edge_fragment.glsl
+@@ -14,6 +14,7 @@ R""(
+ //
+ // attrTexture is what the 3D shader's second output left (g3_fragment.glsl): polygon ID times 4
+ // in r, the depth's high and low bytes in g and b, a set where an opaque polygon was drawn.
++// The 3D scene's colours are multiplied by their alpha (sim_main.cpp): the copy's and this pass's.
+ uniform sampler2D attrTexture;
+ uniform sampler2D colorTexture; // the 3D viewport's copy (anti-aliasing only), from its corner
+ uniform ivec4 viewportRect;     // x0, y0, x1, y1 (exclusive), in framebuffer pixels
+@@ -76,6 +77,6 @@ void main()
+     }
+     vec4 below = Inside(behind) ? texelFetch(colorTexture, behind - viewportRect.xy, 0) : vec4(0.0);
+     float alpha = 0.5 + below.a * 0.5;
+-    color = vec4((edge * 0.5 + below.rgb * below.a * 0.5) / alpha, alpha);
++    color = vec4(edge * 0.5 + below.rgb * 0.5, alpha);
+ }
+ )""
+diff --git a/libraries/sim/src/shaders/g3_fragment.glsl b/libraries/sim/src/shaders/g3_fragment.glsl
+index 02681e4..badbbb0 100644
+--- a/libraries/sim/src/shaders/g3_fragment.glsl
++++ b/libraries/sim/src/shaders/g3_fragment.glsl
+@@ -17,11 +17,25 @@ smooth in vec4 coords;
+ // translucent one keeps them (on the DS translucent pixels don't change the opaque polygon ID
+ // either). Opaque is the DS's alpha 31, polygon times texel, as an A3I5 texel can make it.
+ uniform float polygonId;
++// G3SIM_DrawItems draws some polygons in two parts: 1 their opaque pixels alone, 2 their
++// translucent ones alone; 0 all at once
++uniform int alphaPass;
++// Nothing is drawn below row x to the left of column y and to the right of column z, or below row w
++// (G3SIM_SetCutBeside)
++uniform vec4 cutBeside;
+ layout(location = 0) out vec4 color;
+ layout(location = 1) out vec4 attr;
+ 
+ void main()
+ {
++    // (particles, w negative: only not in the rows below the text box)
++    if(gl_FragCoord.y < -cutBeside.w && gl_FragCoord.x > cutBeside.y && gl_FragCoord.x < cutBeside.z) {
++        discard;
++    }
++    if(gl_FragCoord.y < cutBeside.x && (gl_FragCoord.x < cutBeside.y || gl_FragCoord.x > cutBeside.z || gl_FragCoord.y < cutBeside.w)) {
++        discard;
++    }
++
+     vec4 shadedColor;
+     if( useTexture == 1 ) {
+         if(polygonMode == 0) {
+@@ -39,10 +53,15 @@ void main()
+         shadedColor = fragInColor;
+     }
+ 
++    bool opaque = shadedColor.a > 30.5 / 31.0;
++    if((alphaPass == 1 && !opaque) || (alphaPass == 2 && opaque)) {
++        discard;
++    }
++
+     float depth16 = floor(clamp(gl_FragCoord.z, 0.0, 1.0) * 65535.0 + 0.5);
+     float depthHigh = floor(depth16 / 256.0);
+-    attr = vec4(polygonId * 4.0 / 255.0, depthHigh / 255.0, (depth16 - depthHigh * 256.0) / 255.0,
+-                shadedColor.a > 30.5 / 31.0 ? 1.0 : 0.0);
++    attr = opaque ? vec4(polygonId * 4.0 / 255.0, depthHigh / 255.0, (depth16 - depthHigh * 256.0) / 255.0, 1.0)
++                  : vec4(0.0);
+     
+     if(useFog == 1) {
+         float fog_maxdist = 1.0;
+diff --git a/libraries/sim/src/sim_RomExtractor.cpp b/libraries/sim/src/sim_RomExtractor.cpp
+index 16b6a21..0a04796 100644
+--- a/libraries/sim/src/sim_RomExtractor.cpp
++++ b/libraries/sim/src/sim_RomExtractor.cpp
+@@ -28,7 +28,15 @@ static bool RomMatchesGameCode(const char *path) {
+   return ok && SIM_Carts_RunsGameCode(code);
+ }
+ 
++static bool SpeaksGerman() {
++  SDL_Locale *locales = SDL_GetPreferredLocales();
++  bool german = locales != nullptr && locales[0].language != nullptr && strcmp(locales[0].language, "de") == 0;
++  SDL_free(locales);
++  return german;
++}
++
+ void SIM_ShowRomExtractionDialog() {
++  const bool german = SpeaksGerman();
+   for (;;) {
+     SIM_Android_RequestRomImport();
+ 
+@@ -47,17 +55,20 @@ void SIM_ShowRomExtractionDialog() {
+         return;
+       }
+       SDL_ShowSimpleMessageBox(
+-          SDL_MESSAGEBOX_ERROR, "Wrong file",
+-          valid ? "That ROM could not be read. Please choose your own dump of "
++          SDL_MESSAGEBOX_ERROR, german ? "Falsche Datei" : "Wrong file",
++          !german ? (valid ? "The ROM couldn't be read. Please choose your ROM of " LIBNTR_CARD_GAME_TITLE "."
++                           : "This isn't a ROM of " LIBNTR_CARD_GAME_TITLE ". Please choose your own ROM of the game.")
++          : valid ? "Die ROM konnte nicht gelesen werden. Bitte w\u00e4hle deine ROM von "
+                   LIBNTR_CARD_GAME_TITLE "."
+-                : "That file is not a " LIBNTR_CARD_GAME_TITLE " ROM. Please choose "
+-                  "your own dump of the game.",
++                : "Das ist keine ROM von " LIBNTR_CARD_GAME_TITLE ". Bitte w\u00e4hle "
++                  "deine eigene ROM des Spiels.",
+           nullptr);
+     } else {
+       SDL_ShowSimpleMessageBox(
+-          SDL_MESSAGEBOX_INFORMATION, "ROM required",
+-          "The game files come from your own " LIBNTR_CARD_GAME_TITLE " ROM. "
+-          "Choose the .nds file to continue.",
++          SDL_MESSAGEBOX_INFORMATION, german ? "ROM fehlt" : "ROM required",
++          !german ? "The game files come from your own ROM of " LIBNTR_CARD_GAME_TITLE ". Choose the .nds file."
++          : "Die Spieldaten kommen aus deiner eigenen ROM von " LIBNTR_CARD_GAME_TITLE ". "
++          "W\u00e4hle die .nds-Datei aus.",
+           nullptr);
+     }
+   }
+diff --git a/libraries/sim/src/sim_backup.c b/libraries/sim/src/sim_backup.c
+index 2586af1..93c66c5 100644
+--- a/libraries/sim/src/sim_backup.c
++++ b/libraries/sim/src/sim_backup.c
+@@ -46,8 +46,16 @@ BOOL SIM_Backup_Read(u32 src, void *dst, u32 len)
+     return TRUE;
+ }
+ 
++static BOOL sLastWriteOk = TRUE;
++
++BOOL SIM_Backup_LastWriteOk(void)
++{
++    return sLastWriteOk;
++}
++
+ BOOL SIM_Backup_Write(u32 dst, const void *src, u32 len)
+ {
++    sLastWriteOk = FALSE;
+     FILE *file = fopen(sPath, "rb+");
+     if (file == NULL) {
+         file = fopen(sPath, "wb+");
+@@ -61,8 +69,8 @@ BOOL SIM_Backup_Write(u32 dst, const void *src, u32 len)
+     if (fseek(file, (long)dst, SEEK_SET) == 0 && fwrite(src, 1, len, file) == len) {
+         // Saves must survive the app being killed or the device losing power right after
+         ok = (fflush(file) == 0);
+-        if (ok) {
+-            SIM_FSYNC(fileno(file));
++        if (ok && SIM_FSYNC(fileno(file)) != 0) {
++            ok = FALSE;
+         }
+     }
+     if (fclose(file) != 0) {
+@@ -71,5 +79,6 @@ BOOL SIM_Backup_Write(u32 dst, const void *src, u32 len)
+     if (!ok) {
+         printf("SIM_Backup_Write: write to %s failed\n", sPath);
+     }
++    sLastWriteOk = ok;
+     return ok;
+ }
+diff --git a/libraries/sim/src/sim_g2.cpp b/libraries/sim/src/sim_g2.cpp
+index de2b91b..e6d4c71 100644
+--- a/libraries/sim/src/sim_g2.cpp
++++ b/libraries/sim/src/sim_g2.cpp
+@@ -8,6 +8,7 @@
+ 
+ // TODO: Move more of these in here as statics
+ extern "C" void SIM_UploadLayer(BOOL isSub, int layer, const u8 *fullBuffer, BOOL knownEmpty);
++bool SIM_UseLine(u32 line, BOOL isSub);
+ extern u8 bg0tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+ extern u8 bg1tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+ extern u8 bg2tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+@@ -37,8 +38,54 @@ extern u8 s_mosaicTable[16][256];
+ 
+ extern GLint s_bgTexUnits[];
+ 
+-extern u32 OBJLine[2][256];
+-extern u8 OBJWindow[2][256];
++extern u32 OBJLine[2][512];
++extern u8 OBJWindow[2][512];
++
++// Wide sprite lines (SIM_SetWideSprites): sObjLineWidth pixels, the DS screen's first at
++// sObjLineStart
++static s32 sObjLineStart = 0;
++static s32 sObjLineWidth = SIM_NDS_SCREEN_WIDTH;
++static bool sObjSpread = false;
++static SIM_WideSpriteAnchor sObjAnchors[16];
++static int sObjAnchorCount = 0;
++
++void G2SIM_SetObjLines(int start, int width, bool spread) {
++  sObjLineStart = start;
++  sObjLineWidth = width;
++  sObjSpread = spread;
++}
++
++extern "C" void SIM_SetWideSpriteAnchors(const SIM_WideSpriteAnchor *anchors, int count) {
++  sObjAnchorCount = count < 16 ? count : 16;
++  for (int i = 0; i < sObjAnchorCount; i++) {
++    sObjAnchors[i] = anchors[i];
++  }
++}
++
++static s32 ObjPositionX(const u16 *attrib, s32 width, u32 dispcnt) {
++  s32 x = attrib[1] & 0x1FF;
++  if (sObjLineWidth == SIM_NDS_SCREEN_WIDTH) {
++    return x < 256 ? x : x - 512;
++  }
++  if (x >= 320) { // up to there: right of the DS screen, but not of the wide one
++    x -= 512;
++  }
++  if (sObjSpread) {
++    return (x + width / 2) * sObjLineWidth / SIM_NDS_SCREEN_WIDTH - width / 2;
++  }
++  s32 shift = 0;
++  if (dispcnt & 0x10) {
++    const u32 address = (u32)(attrib[2] & 0x3FF) << (5 + ((dispcnt >> 20) & 3));
++    for (int i = 0; i < sObjAnchorCount; i++) {
++      if (address - sObjAnchors[i].start < sObjAnchors[i].size) {
++        const int side = sObjAnchors[i].side != 0 ? sObjAnchors[i].side : (x + width / 2 < SIM_NDS_SCREEN_WIDTH / 2 ? -1 : 1);
++        shift = side * sObjLineStart;
++        break;
++      }
++    }
++  }
++  return x + sObjLineStart + shift;
++}
+ 
+ static u8 *bgTexTable[] = {bg0tex, bg1tex, bg2tex, bg3tex};
+ static u8 *bgsTexTable[] = {bg0stex, bg1stex, bg2stex, bg3stex};
+@@ -365,8 +412,8 @@ void G2SIM_DrawOBJ(u32 line, u8 isSub, int bgnum) {
+       }
+       ypos = (sprline - ypos) & 0xFF;
+ 
+-      s32 xpos = (s32)(attrib[1] << 23) >> 23;
+-      if (xpos <= -boundwidth) {
++      s32 xpos = ObjPositionX(attrib, boundwidth, dispcnt);
++      if (xpos <= -boundwidth || xpos >= sObjLineWidth) {
+         continue;
+       }
+ 
+@@ -389,8 +436,8 @@ void G2SIM_DrawOBJ(u32 line, u8 isSub, int bgnum) {
+       }
+       ypos = (sprline - ypos) & 0xFF;
+ 
+-      s32 xpos = (s32)(attrib[1] << 23) >> 23;
+-      if (xpos <= -width) {
++      s32 xpos = ObjPositionX(attrib, width, dispcnt);
++      if (xpos <= -width || xpos >= sObjLineWidth) {
+         continue;
+       }
+ 
+@@ -434,6 +481,7 @@ static void DrawBGLine_Text(u32 line, u32 bgnum, u8 mosaic, u8 isSub) {
+ #ifdef SDK_TRACY_ENABLE
+   TracyCZone(ctx, 1);
+ #endif
++  const bool shaderWindows = SIM_UseLine(line, isSub);
+   u8 *bgvram = (u8 *)s_HW_BG_VRAM;
+   u8 *pixelBuf;
+   u32 tilesetaddr;
+@@ -643,7 +691,7 @@ static void DrawBGLine_Text(u32 line, u32 bgnum, u8 mosaic, u8 isSub) {
+ 
+       u8 windowPass = TRUE;
+ 
+-      if (win0Enabled) {
++      if (win0Enabled && !shaderWindows) {
+         u8 windowRight = win0H & 0b11111111;
+         u8 windowLeft = (win0H >> 8) & 0b11111111;
+         u8 windowBottom = win0V & 0b11111111;
+@@ -739,7 +787,7 @@ static void DrawBGLine_Text(u32 line, u32 bgnum, u8 mosaic, u8 isSub) {
+ 
+       u8 windowPass = TRUE;
+ 
+-      if (win0Enabled) {
++      if (win0Enabled && !shaderWindows) {
+         u8 windowRight = win0H & 0b11111111;
+         u8 windowLeft = (win0H >> 8) & 0b11111111;
+         u8 windowBottom = win0V & 0b11111111;
+@@ -1403,8 +1451,8 @@ static void DrawOBJ_RotScale(u32 num, u32 boundwidth, u32 boundheight,
+   u32 xoff;
+   if (xpos >= 0) {
+     xoff = 0;
+-    if ((xpos + boundwidth) > 256)
+-      boundwidth = 256 - xpos;
++    if ((s32)(xpos + boundwidth) > sObjLineWidth)
++      boundwidth = sObjLineWidth - xpos;
+   } else {
+     xoff = -xpos;
+     xpos = 0;
+@@ -1616,8 +1664,8 @@ static void DrawOBJ_Normal(u32 num, u32 width, u32 height, s32 xpos, s32 ypos,
+   u32 xend = width;
+   if (xpos >= 0) {
+     xoff = 0;
+-    if ((xpos + xend) > 256)
+-      xend = 256 - xpos;
++    if ((s32)(xpos + xend) > sObjLineWidth)
++      xend = sObjLineWidth - xpos;
+   } else {
+     xoff = -xpos;
+     xpos = 0;
+diff --git a/libraries/sim/src/sim_g3_CommandProcessor.cpp b/libraries/sim/src/sim_g3_CommandProcessor.cpp
+index 33433a0..22aeab4 100644
+--- a/libraries/sim/src/sim_g3_CommandProcessor.cpp
++++ b/libraries/sim/src/sim_g3_CommandProcessor.cpp
+@@ -652,7 +652,30 @@ void HandleCommandMessage(draw_msg_t *msg) {
+ }
+ 
+ // C APIs
++// A command that draws, or ends a frame: the next frame's 3D starts there (SIM_Begin3DCommand
++// clears the last one). Matrix and state commands don't: games send them at other times too
++// (Platinum's PC boxes, from their vblank handler, with the 3D still to be shown at the next vblank)
++static bool StartsDrawing(int type) {
++    switch (type) {
++    case DRAW_CMD_G3_BEGIN:
++    case DRAW_CMD_G3_VTX:
++    case DRAW_CMD_G3_VTX10:
++    case DRAW_CMD_G3_VTX16:
++    case DRAW_CMD_G3_VTXXY:
++    case DRAW_CMD_G3_VTXXZ:
++    case DRAW_CMD_G3_VTXYZ:
++    case DRAW_CMD_G3_VTXDIFF:
++    case DRAW_CMD_G3_CMD_LIST:
++    case DRAW_CMD_G3_SWAPBUFFERS:
++        return true;
++    default:
++        return false;
++    }
++}
++
+ void SIM_HandleG3Command(draw_msg_t * msg) {
+-    SIM_Begin3DCommand();
++    if (StartsDrawing(msg->type)) {
++        SIM_Begin3DCommand();
++    }
+     SIM::G3::HandleCommandMessage(msg);
+ }
+\ No newline at end of file
+diff --git a/libraries/sim/src/sim_main.cpp b/libraries/sim/src/sim_main.cpp
+index 7a9276b..b40d53f 100644
+--- a/libraries/sim/src/sim_main.cpp
++++ b/libraries/sim/src/sim_main.cpp
+@@ -5,6 +5,7 @@ extern "C" int NitroSpMain(void *arg);
+ #define SDL_MAIN_HANDLED
+ #endif
+ 
++#include <vector>
+ #include <string>
+ #define _POSIX_C_SOURCE 199309L
+ #include <pthread.h>
+@@ -323,8 +324,8 @@ u8 oam3sTex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+ u8 objWindowTex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+ u8 objWindowsTex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
+ 
+-u32 OBJLine[2][256];
+-u8 OBJWindow[2][256];
++u32 OBJLine[2][512];
++u8 OBJWindow[2][512];
+ 
+ GXVRamTex s_SIM_GXVRamTex;
+ GXVRamTexPltt s_SIM_GXVRamTexPltt;
+@@ -353,6 +354,7 @@ static GLuint g3EdgeProgramID;
+ static GLuint g3EdgeVertexArray;
+ static GLuint g3EdgeSourceTextureId; // with anti-aliasing: the 3D viewport before the pass
+ static GLuint g3EdgeSourceFrameBuffer;
++static GLuint g3AlphaProgramID; // G3MultiplyAlpha
+ static const int kEdgeAttrTexUnit = 15;
+ static const int kEdgeSourceTexUnit = 14;
+ static GLint sG3Viewport[4]; // the 3D screen's part of the 3D framebuffer
+@@ -747,6 +749,104 @@ extern "C" void SIM_SetWidescreenSceneOptions(BOOL scale3D, u8 wideBgLayers) {
+   sWideBgRequested = wideBgLayers & 0x0F;
+ }
+ 
++static int sWideSpritesRequested = FALSE;
++static int sWideSprites = FALSE;
++void G2SIM_SetObjLines(int start, int width, bool spread);
++
++static u8 sWideStretchLayers = 0;
++
++extern "C" void SIM_SetWideStretchLayers(u8 layers) {
++  sWideStretchLayers = layers;
++}
++
++extern "C" void SIM_SetWideSprites(BOOL wide) {
++  sWideSpritesRequested = wide;
++}
++
++// The backdrop picture (SIM_SetBackdropPicture) and its texture
++static struct {
++  const u8 *pixels;
++  int width;
++  int height;
++  int anchorX;
++  int anchorY;
++} sPicture;
++static GLuint sPictureTexture = 0;
++
++extern "C" void SIM_SetBackdropPicture(const u8 *pixels, int width, int height, int anchorX, int anchorY) {
++  sPicture.pixels = pixels;
++  sPicture.width = width;
++  sPicture.height = height;
++  sPicture.anchorX = anchorX;
++  sPicture.anchorY = anchorY;
++}
++
++// The texture with the palette's colors of now, bound to the active unit
++static void SIM_BindPicture(void) {
++  static const u8 *shownPixels = nullptr;
++  static u16 shownPalette[256];
++  static std::vector<u8> rgba;
++  const u16 *palette = (const u16 *)s_HW_BG_PLTT;
++  const bool create = sPictureTexture == 0;
++  if (create) {
++    glGenTextures(1, &sPictureTexture);
++  }
++  glBindTexture(GL_TEXTURE_2D, sPictureTexture);
++  if (create) {
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
++  }
++  if (shownPixels == sPicture.pixels && memcmp(shownPalette, palette, sizeof(shownPalette)) == 0) {
++    return;
++  }
++  memcpy(shownPalette, palette, sizeof(shownPalette));
++  u8 colors[256][4];
++  for (int i = 0; i < 256; i++) {
++    SIM_u16ToRGB(shownPalette[i], &colors[i][0], &colors[i][1], &colors[i][2]);
++    colors[i][3] = 255;
++  }
++  const size_t count = (size_t)sPicture.width * sPicture.height;
++  rgba.resize(count * 4);
++  for (size_t i = 0; i < count; i++) {
++    memcpy(&rgba[i * 4], colors[sPicture.pixels[i]], 4);
++  }
++  if (shownPixels != sPicture.pixels) {
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sPicture.width, sPicture.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++    shownPixels = sPicture.pixels;
++  } else {
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sPicture.width, sPicture.height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++  }
++}
++
++// How the picture lies on a screen of this width (DS pixels), for a layer scrolled by ofs:
++// screen (0 to 1, from the bottom) to picture (0 to 1, from the top)
++static void SIM_PictureMap(int screenWidth, u32 ofs, float map[4]) {
++  const float side = (float)(screenWidth - SIM_NDS_SCREEN_WIDTH) / 2.0f;
++  const float scale = (float)(screenWidth > 320 ? screenWidth : 320) / (float)sPicture.width;
++  const float width = sPicture.width * scale;
++  const float height = sPicture.height * scale;
++  // The picture's point at the DS screen's top left corner; it must cover the screen
++  // (its height down to the text box, more at the sides of that)
++  const float maxLeft = width - SIM_NDS_SCREEN_WIDTH - side;
++  float left = sPicture.anchorX * scale - 192.0f;
++  left = left > maxLeft ? maxLeft : left;
++  left = left < side ? side : left;
++  const float maxTop = height - SIM_NDS_SCREEN_HEIGHT;
++  float top = sPicture.anchorY * scale - 88.0f;
++  top = top > maxTop ? maxTop : top;
++  top = top < 0.0f ? 0.0f : top;
++  int x = ofs & 0x1FF;
++  int y = (ofs >> 16) & 0x1FF;
++  x = x >= 256 ? x - 512 : x;
++  y = y >= 256 ? y - 512 : y;
++  map[0] = (float)screenWidth / width;
++  map[1] = -(float)SIM_NDS_SCREEN_HEIGHT / height;
++  map[2] = (left + x - side) / width;
++  map[3] = (SIM_NDS_SCREEN_HEIGHT + top + y) / height;
++}
++
+ extern "C" BOOL SIM_IsWidescreenActive(void) {
+   return sWideActive ? TRUE : FALSE;
+ }
+@@ -806,7 +906,7 @@ void SIM_SetInternalResolution(int internalRes) {
+   }
+   // A new size starts empty
+   glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+ }
+ 
+ static bool sChangeInternalResAfterRender = false;
+@@ -1000,6 +1100,12 @@ void *SIM_RenderInit(void *arg) {
+ 
+   GenerateTexture(dummyScreenTextureId, SIM_NDS_SCREEN_WIDTH,
+                   SIM_NDS_SCREEN_HEIGHT * 2);
++  {
++    // A layer that's off samples this one: it has to be empty (a new texture's contents aren't defined)
++    const std::vector<u8> empty((size_t)4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2, 0);
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIM_NDS_SCREEN_WIDTH, SIM_NDS_SCREEN_HEIGHT * 2, GL_RGBA,
++                    GL_UNSIGNED_BYTE, empty.data());
++  }
+ 
+   // 3D Framebuffer render texture
+   glGenFramebuffers(1, &g3FrameBuffer);
+@@ -1084,6 +1190,14 @@ void *SIM_RenderInit(void *arg) {
+     glProgramUniform1i(g3EdgeProgramID, glGetUniformLocation(g3EdgeProgramID, "attrTexture"), kEdgeAttrTexUnit);
+     glProgramUniform1i(g3EdgeProgramID, glGetUniformLocation(g3EdgeProgramID, "colorTexture"), kEdgeSourceTexUnit);
+     glGenVertexArrays(1, &g3EdgeVertexArray);
++
++    // G3MultiplyAlpha's: the same triangle
++    std::string alphaFragmentSrc = SIM::PrepareShaderSource(SIM::G3AlphaFragmentShader);
++    const char *alphaFragmentSrcPtr = alphaFragmentSrc.c_str();
++    GLuint alphaFragmentShader;
++    g3AlphaProgramID = glCreateProgram();
++    CompileFragmentShader(alphaFragmentShader, alphaFragmentSrcPtr);
++    LinkShader(g3AlphaProgramID, edgeVertexShader, alphaFragmentShader);
+   }
+ 
+   // Setup G2 Shader Program
+@@ -1105,8 +1219,12 @@ void *SIM_RenderInit(void *arg) {
+   glBindVertexArray(g2vertexArray);
+   glGenBuffers(1, &g2vertexBuffer);
+ 
++  // The 3D scene keeps its coverage in the framebuffer's alpha, its colours multiplied by it: a
++  // translucent polygon over an opaque one leaves it opaque, one over nothing its own alpha, by
++  // which the 2D pass blends it with the layers below (g2_fragment.glsl). A frame with particles
++  // gets there another way (G3SIM_DrawItems)
+   glEnable(GL_BLEND);
+-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+ 
+   SDL_GL_SwapWindow(window);
+ 
+@@ -1123,6 +1241,229 @@ void *SIM_RenderInit(void *arg) {
+   return nullptr;
+ }
+ 
++// What the games change between two lines, with the H-blank interrupt's handler or H-blank DMA:
++// the scroll, windows and priorities of each of the 192 lines of both 2D engines, worked out
++// before the engines are drawn. An engine whose lines all have the same ones is drawn the usual
++// way. With a line effect its layers are drawn with each line's own (SIM_UseLine), and the shader
++// does its windows, for all layers, and shifts the 3D scene (BindLineTexture).
++enum { LINE_DISPCNT = 4, LINE_WIN0H = 4, LINE_WIN0V = 6, LINE_WININ = 8, LINE_WINOUT = 9 };
++struct LineRegs {
++  u32 words[5];   // BG0-3's scroll, DISPCNT
++  u16 halves[10]; // BG0-3's control, WIN0H, WIN1H, WIN0V, WIN1V, WININ, WINOUT
++};
++static REGType32v *const kLineWords[2][5] = {
++    {&s_reg_G2_BG0OFS, &s_reg_G2_BG1OFS, &s_reg_G2_BG2OFS, &s_reg_G2_BG3OFS, &s_reg_GX_DISPCNT},
++    {&s_reg_G2S_DB_BG0OFS, &s_reg_G2S_DB_BG1OFS, &s_reg_G2S_DB_BG2OFS, &s_reg_G2S_DB_BG3OFS, &s_reg_GXS_DB_DISPCNT},
++};
++static REGType16v *const kLineHalves[2][10] = {
++    {&s_reg_G2_BG0CNT, &s_reg_G2_BG1CNT, &s_reg_G2_BG2CNT, &s_reg_G2_BG3CNT, &s_reg_G2_WIN0H, &s_reg_G2_WIN1H,
++     &s_reg_G2_WIN0V, &s_reg_G2_WIN1V, &s_reg_G2_WININ, &s_reg_G2_WINOUT},
++    {&s_reg_G2S_DB_BG0CNT, &s_reg_G2S_DB_BG1CNT, &s_reg_G2S_DB_BG2CNT, &s_reg_G2S_DB_BG3CNT, &s_reg_G2S_DB_WIN0H,
++     &s_reg_G2S_DB_WIN1H, &s_reg_G2S_DB_WIN0V, &s_reg_G2S_DB_WIN1V, &s_reg_G2S_DB_WININ, &s_reg_G2S_DB_WINOUT},
++};
++static LineRegs sLineRegs[2][SIM_NDS_SCREEN_HEIGHT];
++static LineRegs sLinesEnd[2];
++static bool sLineEffect[2];
++static const int s_lineTexUnit = 10;
++
++static void ReadLineRegs(int engine, LineRegs *regs) {
++  for (int i = 0; i < 5; i++) {
++    regs->words[i] = *kLineWords[engine][i];
++  }
++  for (int i = 0; i < 10; i++) {
++    regs->halves[i] = *kLineHalves[engine][i];
++  }
++}
++
++static void WriteLineRegs(int engine, const LineRegs *regs) {
++  for (int i = 0; i < 5; i++) {
++    *kLineWords[engine][i] = regs->words[i];
++  }
++  for (int i = 0; i < 10; i++) {
++    *kLineHalves[engine][i] = regs->halves[i];
++  }
++}
++
++// H-blank DMA to a scroll register, on until it's stopped. (On the DS a line shows what was
++// copied after the line before it; here it's that line's own, which can't be told apart)
++static struct {
++  const u8 *src;
++  REGType32v *reg;
++  u32 size;
++  bool high; // the register's upper half: the vertical scroll
++} sHBlankDma[4];
++
++extern "C" BOOL SIM_SetHBlankDma(u32 dmaNo, const void *src, void *dest, u32 size) {
++  static const struct {
++    REGType16v *h;
++    REGType16v *v;
++  } kScroll[2][4] = {
++      {{&s_reg_G2_BG0HOFS, &s_reg_G2_BG0VOFS}, {&s_reg_G2_BG1HOFS, &s_reg_G2_BG1VOFS},
++       {&s_reg_G2_BG2HOFS, &s_reg_G2_BG2VOFS}, {&s_reg_G2_BG3HOFS, &s_reg_G2_BG3VOFS}},
++      {{&s_reg_G2S_DB_BG0HOFS, &s_reg_G2S_DB_BG0VOFS}, {&s_reg_G2S_DB_BG1HOFS, &s_reg_G2S_DB_BG1VOFS},
++       {&s_reg_G2S_DB_BG2HOFS, &s_reg_G2S_DB_BG2VOFS}, {&s_reg_G2S_DB_BG3HOFS, &s_reg_G2S_DB_BG3VOFS}},
++  };
++  auto &dma = sHBlankDma[dmaNo & 3];
++  dma.src = nullptr;
++  for (int engine = 0; engine < 2; engine++) {
++    for (int bg = 0; bg < 4; bg++) {
++      const bool h = dest == (void *)kScroll[engine][bg].h || dest == (void *)kLineWords[engine][bg];
++      const bool v = dest == (void *)kScroll[engine][bg].v;
++      if ((h && (size == 4 || size == 2)) || (v && size == 2)) {
++        dma.reg = kLineWords[engine][bg];
++        dma.size = size;
++        dma.high = v;
++        dma.src = (const u8 *)src;
++        return TRUE;
++      }
++    }
++  }
++  return FALSE;
++}
++
++extern "C" void SIM_StopHBlankDma(u32 dmaNo) {
++  sHBlankDma[dmaNo & 3].src = nullptr;
++}
++
++static void RunLines(void) {
++  const bool interrupts = (s_reg_GX_DISPSTAT & REG_GX_DISPSTAT_HBI_MASK) != 0;
++  bool differ[2] = {false, false};
++  bool windows[2] = {false, false};
++  s_reg_GX_DISPSTAT |= REG_GX_DISPSTAT_HBLK_MASK;
++  for (int line = 0; line < SIM_NDS_SCREEN_HEIGHT; line++) {
++    if (interrupts) {
++      s_reg_GX_VCOUNT = (u16)(line > 0 ? line - 1 : 262);
++      OS_IRQTable[OS_IE_H_BLANK - 1]();
++    }
++    for (const auto &dma : sHBlankDma) {
++      if (dma.src == nullptr) {
++        continue;
++      }
++      if (dma.size == 4) {
++        *dma.reg = *(const u32 *)(dma.src + 4 * line);
++      } else {
++        const u32 half = *(const u16 *)(dma.src + 2 * line);
++        *dma.reg = dma.high ? (*dma.reg & 0xFFFF) | (half << 16) : (*dma.reg & 0xFFFF0000) | half;
++      }
++    }
++    for (int engine = 0; engine < 2; engine++) {
++      LineRegs *regs = &sLineRegs[engine][line];
++      ReadLineRegs(engine, regs);
++      differ[engine] = differ[engine] || (line > 0 && memcmp(regs, regs - 1, sizeof(LineRegs)) != 0);
++      windows[engine] = windows[engine] || (regs->words[LINE_DISPCNT] & 0xE000) != 0;
++    }
++  }
++  if (interrupts) {
++    s_reg_GX_VCOUNT = SIM_NDS_SCREEN_HEIGHT - 1;
++    OS_IRQTable[OS_IE_H_BLANK - 1]();
++  }
++  s_reg_GX_VCOUNT = 0;
++  s_reg_GX_DISPSTAT &= (u16)~REG_GX_DISPSTAT_HBLK_MASK;
++
++  for (int engine = 0; engine < 2; engine++) {
++    ReadLineRegs(engine, &sLinesEnd[engine]);
++    // (an effect's last frames may have the same windows on all lines, hiding everything, say)
++    sLineEffect[engine] = differ[engine] || (sLineEffect[engine] && windows[engine]);
++    LineRegs first = sLineRegs[engine][0];
++    for (int line = 1; sLineEffect[engine] && line < SIM_NDS_SCREEN_HEIGHT; line++) {
++      first.words[LINE_DISPCNT] |= sLineRegs[engine][line].words[LINE_DISPCNT] & 0x1F00; // (layers on any line)
++    }
++    WriteLineRegs(engine, &first);
++  }
++}
++
++// The frame is drawn: the registers as its last line left them
++static void EndLines(void) {
++  WriteLineRegs(0, &sLinesEnd[0]);
++  WriteLineRegs(1, &sLinesEnd[1]);
++}
++
++// A line of the engine's BG layers is about to be drawn: with a line effect the registers are
++// set to that line's, and its windows are the shader's work (TRUE)
++bool SIM_UseLine(u32 line, BOOL isSub) {
++  const int engine = isSub ? 1 : 0;
++  if (!sLineEffect[engine]) {
++    return false;
++  }
++  WriteLineRegs(engine, &sLineRegs[engine][line]);
++  return true;
++}
++
++// The line effect for the 2D shader: four texels a line (g2_fragment.glsl)
++static void BindLineTexture(int engine) {
++  static GLuint sTextures[2];
++  static u8 texels[SIM_NDS_SCREEN_HEIGHT][4][4];
++  for (int line = 0; line < SIM_NDS_SCREEN_HEIGHT; line++) {
++    const LineRegs &regs = sLineRegs[engine][line];
++    const u32 dispcnt = regs.words[LINE_DISPCNT];
++    const u8 shown = (u8)(((dispcnt >> 8) & 0x1F) | 0x20); // the layers that are on, and colour effects
++    u8 flags = 0;
++    for (int w = 0; w < 2; w++) {
++      const int left = regs.halves[LINE_WIN0H + w] >> 8;
++      const int right = regs.halves[LINE_WIN0H + w] & 0xFF;
++      const int top = regs.halves[LINE_WIN0V + w] >> 8;
++      const int bottom = regs.halves[LINE_WIN0V + w] & 0xFF;
++      const bool rows = top <= bottom ? line >= top && line < bottom : line >= top || line < bottom;
++      if (((dispcnt >> (13 + w)) & 1) && rows && left != right) {
++        flags |= 1 << w;
++      }
++      if (right == 255 || (right == 0 && left > 0)) { // (255: the DS leaves the last column out)
++        flags |= 8 << w;
++      }
++      texels[line][0][2 * w] = (u8)left;
++      texels[line][0][2 * w + 1] = (u8)(flags & (8 << w) ? 0 : right);
++      texels[line][1][w] = (u8)(regs.halves[LINE_WININ] >> (8 * w)) & shown;
++    }
++    if (dispcnt & 0x8000) {
++      flags |= 4;
++    }
++    texels[line][1][2] = (u8)(regs.halves[LINE_WINOUT] >> 8) & shown;
++    texels[line][1][3] = (dispcnt & 0xE000) ? (u8)regs.halves[LINE_WINOUT] & shown : shown;
++
++    // The BGs from the lowest up, and their priorities (two bits each)
++    u8 order = 0;
++    u8 priorities = 0;
++    int place = 0;
++    for (int priority = 3; priority >= 0; priority--) {
++      for (int bg = 3; bg >= 0; bg--) {
++        if ((regs.halves[bg] & 3) == priority) {
++          order |= bg << (2 * place++);
++          priorities |= priority << (2 * bg);
++        }
++      }
++    }
++    texels[line][2][0] = flags;
++    texels[line][2][1] = order;
++    texels[line][2][2] = priorities;
++    texels[line][3][0] = (u8)regs.words[0]; // BG0's horizontal scroll, nine bits
++    texels[line][3][1] = (u8)((regs.words[0] >> 8) & 1);
++  }
++
++  glActiveTexture(GL_TEXTURE0 + s_lineTexUnit);
++  const bool create = sTextures[engine] == 0;
++  if (create) {
++    glGenTextures(1, &sTextures[engine]);
++  }
++  glBindTexture(GL_TEXTURE_2D, sTextures[engine]);
++  if (create) {
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, SIM_NDS_SCREEN_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
++  } else {
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, SIM_NDS_SCREEN_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, texels);
++  }
++}
++
++// Beside a 4:3 picture the bars are black, but follow a fade to white
++static void ClearBars(BOOL isSub) {
++  const u16 bright = isSub ? s_reg_GXS_DB_MASTER_BRIGHT : s_reg_GX_MASTER_BRIGHT;
++  const float white = ((bright >> 14) & 3) == 1 ? SDL_min((float)(bright & 31) / 16.0f, 1.0f) : 0.0f;
++  glClearColor(white, white, white, 1.0f);
++  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++}
++
+ static void DrawEngine(BOOL isSub) {
+   const char *zoneName;
+   zoneName = isSub ? "DrawEngine (SUB)" : "DrawEngine (MAIN)";
+@@ -1219,6 +1560,24 @@ static void DrawEngine(BOOL isSub) {
+   }
+   memset(objWindowBuf + halfOffset, 0, kLayerHalfBytes);
+ 
++  // Wide sprite layers (SIM_SetWideSprites) have their own buffers: this screen only,
++  // kWideObjWidth wide, rows from the bottom
++  static const int kWideObjWidth = 512;
++  static u8 sWideObjBufs[5][4 * kWideObjWidth * SIM_NDS_SCREEN_HEIGHT];
++  static GLuint sWideObjTextures[5];
++  static bool sWideObjFilled[5];
++  const bool wideObj = sWideSprites && sWideActive && !isSub && dispSel;
++  const int objWidth = wideObj ? sWide3dWidth : SIM_NDS_SCREEN_WIDTH;
++  G2SIM_SetObjLines((objWidth - SIM_NDS_SCREEN_WIDTH) / 2, objWidth,
++                    wideObj && sWideSprites == SIM_WIDE_SPRITES_SPREAD);
++  if (wideObj) {
++    for (int i = 0; i < 5; i++) {
++      if (sWideObjFilled[i]) {
++        memset(sWideObjBufs[i], 0, sizeof(sWideObjBufs[i]));
++      }
++    }
++  }
++
+   bool objLayerUsed[5] = {false, false, false, false, false};
+   u8 objLines[4][SIM_NDS_SCREEN_HEIGHT];
+   memset(objLines, 0, sizeof(objLines));
+@@ -1261,18 +1620,30 @@ static void DrawEngine(BOOL isSub) {
+       u8 r;
+       u8 g;
+       u8 b;
+-      for (int j = 0; j < 256; j++) {
++      for (int j = 0; j < objWidth; j++) {
+         if (OBJLine[isSub][j]) {
+           u8 colorIdx = OBJLine[isSub][j] & 0xFF;
+           if (colorIdx) {
+             u16 color = objPltt[colorIdx];
+             SIM_u16ToRGB(color, &r, &g, &b);
+-            G2SIM_PlotPixel(pixelBuf, r, g, b, j, i, isSub);
++            if (wideObj) {
++              u8 *pixel = sWideObjBufs[priority] + 4 * (j + kWideObjWidth * (SIM_NDS_SCREEN_HEIGHT - 1 - i));
++              pixel[0] = r;
++              pixel[1] = g;
++              pixel[2] = b;
++              pixel[3] = 255;
++            } else {
++              G2SIM_PlotPixel(pixelBuf, r, g, b, j, i, isSub);
++            }
+             objLayerUsed[priority] = true;
+           }
+         }
+         if (OBJWindow[isSub][j]) {
+-          G2SIM_PlotPixel(objWindowBuf, 255, 255, 255, j, i, isSub);
++          if (wideObj) {
++            memset(sWideObjBufs[4] + 4 * (j + kWideObjWidth * (SIM_NDS_SCREEN_HEIGHT - 1 - i)), 255, 4);
++          } else {
++            G2SIM_PlotPixel(objWindowBuf, 255, 255, 255, j, i, isSub);
++          }
+           objLayerUsed[4] = true;
+         }
+       }
+@@ -1285,16 +1656,34 @@ static void DrawEngine(BOOL isSub) {
+   // Widescreen: the layers the game asked for span the whole top screen
+   const bool wideEngine = sWideActive && !isSub && (dispSel ? !isSub : isSub);
+   int wideBgMask = 0;
++  // (a line effect draws them with each line's registers)
++  LineRegs drawnRegs;
++  ReadLineRegs(isSub ? 1 : 0, &drawnRegs);
++  // Layers shown from the picture
++  int pictureMask = 0;
++  const bool pictureHere = sPicture.pixels != nullptr && !isSub && dispSel;
+   for (int i = 0; i < 4; i++) {
+     const int bg = bgOrder[i];
+     glActiveTexture(GL_TEXTURE0 + s_bgTexUnits[bg]);
+     if (bgEnabled[bg] && !(bg == 0 && bg0as3d)) {
++      const u16 bgcnt = bg == 2 ? bg2cnt : bg3cnt;
++      if (pictureHere && bg >= 2 && (bgcnt & 0x0080) && (bg == 2 ? (bgMode <= 1 || bgMode == 3) : bgMode == 0)) {
++        SIM_BindPicture();
++        float map[4];
++        SIM_PictureMap(sWideActive ? sWide3dWidth : SIM_NDS_SCREEN_WIDTH, bg == 2 ? s_reg_G2_BG2OFS : s_reg_G2_BG3OFS, map);
++        glProgramUniform4fv(g2shaderProgramID,
++                            glGetUniformLocation(g2shaderProgramID, bg == 2 ? "pictureMap[2]" : "pictureMap[3]"), 1, map);
++        pictureMask |= 1 << bg;
++        continue;
++      }
+       if (wideEngine && ((sWideBgLayers >> bg) & 1) && G2SIM_DrawBGWide((u8)bg, bgMode, sWide3dWidth)) {
+         wideBgMask |= 1 << bg;
++        WriteLineRegs(isSub ? 1 : 0, &drawnRegs);
+         continue;
+       }
+       memset(bgBufs[bg] + halfOffset, 0, kLayerHalfBytes);
+       G2SIM_DrawBG(bg, bgMode, bg0as3d, isSub);
++      WriteLineRegs(isSub ? 1 : 0, &drawnRegs);
+     } else if (bgEnabled[bg]) {
+       glBindTexture(GL_TEXTURE_2D, g3RenderTextureId); // BG0 shows the 3D scene
+     } else {
+@@ -1304,11 +1693,40 @@ static void DrawEngine(BOOL isSub) {
+ 
+   // Sprite layers by priority, and the sprite window
+   for (int i = 0; i < 4; i++) {
++    if (wideObj) {
++      break;
++    }
+     glActiveTexture(GL_TEXTURE0 + s_objTexUnits[i]);
+     SIM_UploadLayer(isSub, LAYER_OBJ0 + i, objBufs[i], objLayerUsed[i] ? FALSE : TRUE);
+   }
+-  glActiveTexture(GL_TEXTURE0 + s_objWindowTexUnit);
+-  SIM_UploadLayer(isSub, LAYER_OBJ_WINDOW, objWindowBuf, objLayerUsed[4] ? FALSE : TRUE);
++  if (!wideObj) {
++    glActiveTexture(GL_TEXTURE0 + s_objWindowTexUnit);
++    SIM_UploadLayer(isSub, LAYER_OBJ_WINDOW, objWindowBuf, objLayerUsed[4] ? FALSE : TRUE);
++  }
++  for (int i = 0; wideObj && i < 5; i++) {
++    glActiveTexture(GL_TEXTURE0 + (i < 4 ? s_objTexUnits[i] : s_objWindowTexUnit));
++    const bool create = sWideObjTextures[i] == 0;
++    if (create) {
++      glGenTextures(1, &sWideObjTextures[i]);
++    }
++    glBindTexture(GL_TEXTURE_2D, sWideObjTextures[i]);
++    if (create) {
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kWideObjWidth, SIM_NDS_SCREEN_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE,
++                   sWideObjBufs[i]);
++    } else if (objLayerUsed[i] || sWideObjFilled[i]) {
++      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kWideObjWidth, SIM_NDS_SCREEN_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE,
++                      sWideObjBufs[i]);
++    }
++    sWideObjFilled[i] = objLayerUsed[i];
++  }
++  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "wideObj"), wideObj ? sWideSprites : 0);
++  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "pictureMask"), pictureMask);
++  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "stretchMask"),
++                     wideObj ? sWideStretchLayers & ~wideBgMask : 0);
+   glProgramUniform1i(
+       g2shaderProgramID,
+       glGetUniformLocation(g2shaderProgramID, "objWindowTexture"),
+@@ -1341,6 +1759,13 @@ static void DrawEngine(BOOL isSub) {
+   glProgramUniform1i(g2shaderProgramID,
+                      glGetUniformLocation(g2shaderProgramID, "winout"), winout);
+ 
++  const bool lineEffect = sLineEffect[isSub ? 1 : 0];
++  if (lineEffect) {
++    BindLineTexture(isSub ? 1 : 0);
++  }
++  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "lineEffect"), lineEffect ? 1 : 0);
++  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "lineTexture"), s_lineTexUnit);
++
+   // Pass bg0as3d to the shader
+   glProgramUniform1i(g2shaderProgramID,
+                      glGetUniformLocation(g2shaderProgramID, "bg0as3d"),
+@@ -1384,6 +1809,96 @@ static void DrawEngine(BOOL isSub) {
+ #endif
+ }
+ 
++// The four directions are bits 4-7 of KEYINPUT (0 = held). Several sources can hold one: the
++// keyboard, the controller's configured bindings (normally the D-pad) and the left stick, which
++// works as a second D-pad (Settings > Controls > Left stick as D-pad, on by default) unless one of
++// its axes is bound to a control. A direction stays held while any source holds it, so releasing
++// the stick doesn't drop a direction the D-pad holds.
++enum { PAD_DIR_RIGHT = 1 << 4, PAD_DIR_LEFT = 1 << 5, PAD_DIR_UP = 1 << 6, PAD_DIR_DOWN = 1 << 7 };
++enum { DIR_SOURCE_KEYBOARD, DIR_SOURCE_JOY, DIR_SOURCE_STICK, DIR_SOURCE_COUNT };
++static u16 sDirectionHeld[DIR_SOURCE_COUNT];
++
++static void SetDirectionHeld(int source, u16 bit, bool held) {
++  if (held) {
++    sDirectionHeld[source] |= bit;
++  } else {
++    sDirectionHeld[source] &= (u16)~bit;
++  }
++  u16 any = 0;
++  for (int i = 0; i < DIR_SOURCE_COUNT; i++) {
++    any |= sDirectionHeld[i];
++  }
++  const u16 allDirections = PAD_DIR_RIGHT | PAD_DIR_LEFT | PAD_DIR_UP | PAD_DIR_DOWN;
++  s_reg_PAD_KEYINPUT = (u16)((s_reg_PAD_KEYINPUT | allDirections) & ~any);
++}
++
++// Left stick: SDL joystick axes 0 (x, right +) and 1 (y, down +) on Android and PC controllers
++static const int kStickAxisX = 0;
++static const int kStickAxisY = 1;
++static int sStickX = 0;
++static int sStickY = 0;
++
++static bool StickAxisIsBound(int axis) {
++  const SIM_config_pad_settings_type &pad = s_SIM_config.padSettings;
++  const int keys[] = { pad.aJoyKey, pad.bJoyKey, pad.xJoyKey, pad.yJoyKey, pad.lJoyKey, pad.rJoyKey,
++                       pad.startJoyKey, pad.selectJoyKey, pad.upJoyKey, pad.downJoyKey, pad.leftJoyKey,
++                       pad.rightJoyKey, pad.fastForwardJoyKey };
++  for (int key : keys) {
++    if (key == (axis | SIM_CONFIG_JOY_AXIS_PLUS_MASK) || key == (axis | SIM_CONFIG_JOY_AXIS_MINUS_MASK)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// One direction at a time, the axis pushed furthest, like a D-pad held straight: diagonals
++// would make menu cursors skip. Pushed past about 45% to start, held until under about 30%.
++static void UpdateStickDirection() {
++  const int pressAt = 32767 * 45 / 100;
++  const int releaseAt = 32767 * 30 / 100;
++  const int ax = sStickX < 0 ? -sStickX : sStickX;
++  const int ay = sStickY < 0 ? -sStickY : sStickY;
++  const int magnitude = ax > ay ? ax : ay;
++  const bool holding = sDirectionHeld[DIR_SOURCE_STICK] != 0;
++
++  u16 direction = 0;
++  if (magnitude >= (holding ? releaseAt : pressAt)) {
++    if (ax > ay) {
++      direction = sStickX > 0 ? PAD_DIR_RIGHT : PAD_DIR_LEFT;
++    } else {
++      direction = sStickY > 0 ? PAD_DIR_DOWN : PAD_DIR_UP;
++    }
++  }
++  if (direction == sDirectionHeld[DIR_SOURCE_STICK]) {
++    return;
++  }
++  SetDirectionHeld(DIR_SOURCE_STICK, PAD_DIR_RIGHT | PAD_DIR_LEFT | PAD_DIR_UP | PAD_DIR_DOWN, false);
++  if (direction != 0) {
++    SetDirectionHeld(DIR_SOURCE_STICK, direction, true);
++  }
++}
++
++static void HandleStickAxis(int axis, int value) {
++  if (axis != kStickAxisX && axis != kStickAxisY) {
++    return;
++  }
++  if (!s_SIM_config.padSettings.leftStickDpad || StickAxisIsBound(kStickAxisX) ||
++      StickAxisIsBound(kStickAxisY)) {
++    // Switched off, or bound in Settings > Controls: the bindings decide what the stick does
++    sStickX = sStickY = 0;
++    if (sDirectionHeld[DIR_SOURCE_STICK] != 0) {
++      SetDirectionHeld(DIR_SOURCE_STICK, PAD_DIR_RIGHT | PAD_DIR_LEFT | PAD_DIR_UP | PAD_DIR_DOWN, false);
++    }
++    return;
++  }
++  if (axis == kStickAxisX) {
++    sStickX = value;
++  } else {
++    sStickY = value;
++  }
++  UpdateStickDirection();
++}
++
+ static void HandleJoystickKeyDown(int aKey) {
+   if (aKey == s_SIM_config.padSettings.fastForwardJoyKey && aKey != SIM_CONFIG_JOY_INVALID_KEY) {
+     if (!sFastForwardJoyDown) {
+@@ -1406,16 +1921,16 @@ static void HandleJoystickKeyDown(int aKey) {
+     *(vu16 *)HW_BUTTON_XY_BUF = *(vu16 *)HW_BUTTON_XY_BUF & 0b1111010000000000;
+   } else if (aKey == s_SIM_config.padSettings.upJoyKey) {
+     // Dpad Up
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111110111111;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_UP, true);
+   } else if (aKey == s_SIM_config.padSettings.downJoyKey) {
+     // Dpad Down
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111101111111;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_DOWN, true);
+   } else if (aKey == s_SIM_config.padSettings.leftJoyKey) {
+     // Dpad Left
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111111011111;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_LEFT, true);
+   } else if (aKey == s_SIM_config.padSettings.rightJoyKey) {
+     // Dpad Right
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111111101111;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_RIGHT, true);
+   } else if (aKey == s_SIM_config.padSettings.lJoyKey) {
+     // L
+     s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111110111111111;
+@@ -1487,16 +2002,16 @@ static void HandleJoystickKeyUp(int aKey) {
+     *(vu16 *)HW_BUTTON_XY_BUF = *(vu16 *)HW_BUTTON_XY_BUF | 0b0000100000000000;
+   } else if (aKey == s_SIM_config.padSettings.upJoyKey) {
+     // Dpad Up
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000001000000;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_UP, false);
+   } else if (aKey == s_SIM_config.padSettings.downJoyKey) {
+     // Dpad Down
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000010000000;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_DOWN, false);
+   } else if (aKey == s_SIM_config.padSettings.leftJoyKey) {
+     // Dpad Left
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000000100000;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_LEFT, false);
+   } else if (aKey == s_SIM_config.padSettings.rightJoyKey) {
+     // Dpad Right
+-    s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000000010000;
++    SetDirectionHeld(DIR_SOURCE_JOY, PAD_DIR_RIGHT, false);
+   } else if (aKey == s_SIM_config.padSettings.lJoyKey) {
+     // L
+     s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000001000000000;
+@@ -1587,7 +2102,7 @@ static void G3EdgeMarking() {
+   glBindVertexArray(g3EdgeVertexArray);
+   glDrawArrays(GL_TRIANGLES, 0, 3);
+ 
+-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+   glBindVertexArray(vertexArray);
+   glUseProgram(g3shaderProgramID);
+   if (cullFace) {
+@@ -1600,6 +2115,31 @@ static void G3EdgeMarking() {
+   glBindFramebuffer(GL_FRAMEBUFFER, g3FrameBuffer);
+ }
+ 
++// G3SIM_DrawItems left the 3D scene's colours as they are: multiplied by their alpha here, as the
++// passes after this take them
++static void G3MultiplyAlpha() {
++  GLint vertexArray;
++  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
++  const GLboolean cullFace = glIsEnabled(GL_CULL_FACE);
++
++  glDisable(GL_DEPTH_TEST);
++  glDisable(GL_CULL_FACE);
++  glDisable(GL_STENCIL_TEST);
++  glBlendFuncSeparate(GL_ZERO, GL_DST_ALPHA, GL_ZERO, GL_ONE);
++  glUseProgram(g3AlphaProgramID);
++  glBindVertexArray(g3EdgeVertexArray);
++  glDrawArrays(GL_TRIANGLES, 0, 3);
++
++  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++  glBindVertexArray(vertexArray);
++  glUseProgram(g3shaderProgramID);
++  glEnable(GL_DEPTH_TEST);
++  glEnable(GL_STENCIL_TEST);
++  if (cullFace) {
++    glEnable(GL_CULL_FACE);
++  }
++}
++
+ void *SIM_Render(void *arg) {
+ 
+   SDL_Event Event;
+@@ -1626,7 +2166,9 @@ void *SIM_Render(void *arg) {
+   G3SIM_FlushArray();
+ 
+   // Draw the translucent 3D stuff
+-  G3SIM_DrawItems();
++  if (G3SIM_DrawItems()) {
++    G3MultiplyAlpha();
++  }
+ 
+   G3EdgeMarking();
+ 
+@@ -1675,6 +2217,7 @@ void *SIM_Render(void *arg) {
+ 
+     glDisable(GL_DEPTH_TEST);
+     glDisable(GL_CULL_FACE);
++    glDisable(GL_STENCIL_TEST);
+ 
+     int windowHeight;
+     int windowWidth;
+@@ -1861,16 +2404,16 @@ void *SIM_Render(void *arg) {
+               *(vu16 *)HW_BUTTON_XY_BUF & 0b1111010000000000;
+         } else if (keyRead == s_SIM_config.padSettings.upKey) {
+           // Dpad Up
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111110111111;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_UP, true);
+         } else if (keyRead == s_SIM_config.padSettings.downKey) {
+           // Dpad Down
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111101111111;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_DOWN, true);
+         } else if (keyRead == s_SIM_config.padSettings.leftKey) {
+           // Dpad Left
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111111011111;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_LEFT, true);
+         } else if (keyRead == s_SIM_config.padSettings.rightKey) {
+           // Dpad Right
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111111101111;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_RIGHT, true);
+         } else if (keyRead == s_SIM_config.padSettings.lKey) {
+           // L
+           s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111110111111111;
+@@ -1918,16 +2461,16 @@ void *SIM_Render(void *arg) {
+               *(vu16 *)HW_BUTTON_XY_BUF | 0b0000100000000000;
+         } else if (keyRead == s_SIM_config.padSettings.upKey) {
+           // Dpad Up
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000001000000;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_UP, false);
+         } else if (keyRead == s_SIM_config.padSettings.downKey) {
+           // Dpad Down
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000010000000;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_DOWN, false);
+         } else if (keyRead == s_SIM_config.padSettings.leftKey) {
+           // Dpad Left
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000000100000;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_LEFT, false);
+         } else if (keyRead == s_SIM_config.padSettings.rightKey) {
+           // Dpad Right
+-          s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000000000010000;
++          SetDirectionHeld(DIR_SOURCE_KEYBOARD, PAD_DIR_RIGHT, false);
+         } else if (keyRead == s_SIM_config.padSettings.lKey) {
+           // L
+           s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT | 0b0000001000000000;
+@@ -1990,6 +2533,7 @@ void *SIM_Render(void *arg) {
+         }
+       }
+       if (Event.type == SDL_JOYAXISMOTION) {
++        HandleStickAxis(Event.jaxis.axis, Event.jaxis.value);
+         if (Event.jaxis.value > s_SIM_config.padSettings.joyAxisDeadzone ||
+             Event.jaxis.value <
+                 (s_SIM_config.padSettings.joyAxisDeadzone * -1)) {
+@@ -2097,6 +2641,9 @@ void *SIM_Render(void *arg) {
+       }
+     }
+ 
++    // The frame's H-blank interrupts and DMA, line by line
++    RunLines();
++
+     sFrameG2Ns = 0;
+     sFrameUploadNs = 0;
+     sFrameUploads = 0;
+@@ -2198,8 +2745,7 @@ void *SIM_Render(void *arg) {
+       // Main window: the top screen (bottom screen when swapped)
+       GpuTimerBegin(GPU_MAIN);
+       glViewport(0, 0, windowWidth, windowHeight);
+-      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+-      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++      ClearBars(swapped ? !topIsSub : topIsSub);
+       glViewport(viewX, viewY, viewWidth, viewHeight);
+       s_SingleScreenQuad = swapped ? SINGLE_SCREEN_BOTTOM : SINGLE_SCREEN_TOP;
+       DrawEngine(swapped ? !topIsSub : topIsSub);
+@@ -2235,8 +2781,7 @@ void *SIM_Render(void *arg) {
+     }
+     } // present
+ 
+-    // Run HBlank Interrupt
+-    OS_IRQTable[OS_IE_H_BLANK - 1]();
++    EndLines();
+ 
+     // Run VBlank Interrupt
+     OS_IRQTable[OS_IE_V_BLANK - 1]();
+@@ -2376,6 +2921,7 @@ void *SIM_Render(void *arg) {
+     sWide3dWidth = wide ? sFboWidth : SIM_NDS_SCREEN_WIDTH;
+     sWideScale3D = wide && sWideScale3DRequested;
+     sWideBgLayers = wide ? sWideBgRequested : 0;
++    sWideSprites = wide ? sWideSpritesRequested : FALSE;
+   }
+ 
+   // Setup 3D Viewport
+@@ -2384,6 +2930,12 @@ void *SIM_Render(void *arg) {
+   sG3Viewport[2] = sWide3dWidth * sScale;
+   sG3Viewport[3] = SIM_NDS_SCREEN_HEIGHT * sScale;
+   glViewport(sG3Viewport[0], sG3Viewport[1], sG3Viewport[2], sG3Viewport[3]);
++  // (wide sprites: a battle, whose text box is in the middle and 48 rows high, with three free
++  // columns at its sides and two free rows below)
++  G3SIM_SetCutBeside(sWideSprites == TRUE ? (float)(sG3Viewport[1] + 48 * sScale) : 0.0f,
++                     (float)(((sWide3dWidth - SIM_NDS_SCREEN_WIDTH) / 2 + 3) * sScale),
++                     (float)(((sWide3dWidth + SIM_NDS_SCREEN_WIDTH) / 2 - 3) * sScale),
++                     (float)(sG3Viewport[1] + 2 * sScale));
+ 
+   // Activate 3D shader
+   glUseProgram(g3shaderProgramID);
+@@ -2399,6 +2951,11 @@ void *SIM_Render(void *arg) {
+   glCullFace(GL_FRONT);
+   glFrontFace(GL_CW);
+ 
++  // Every polygon marks its pixels as drawn (for G3SIM_DrawItems)
++  glEnable(GL_STENCIL_TEST);
++  glStencilFunc(GL_ALWAYS, G3SIM_STENCIL_DRAWN, 0xFF);
++  glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
++
+   return nullptr;
+ }
+ 
+@@ -2424,8 +2981,19 @@ static bool s3DClearPending = false;
+ void SIM_Begin3DCommand() {
+   if (s3DClearPending) {
+     s3DClearPending = false;
++    // The 3D buffer, whichever is bound: a game's vblank handler runs while the screen's own
++    // buffer is bound (after the frame is drawn, before it's shown), and a clear there blacked
++    // out the whole frame (Platinum's PC boxes, whose vblank handler sends matrix commands)
++    GLint bound = 0;
++    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
++    if ((GLuint)bound != g3FrameBuffer) {
++      glBindFramebuffer(GL_FRAMEBUFFER, g3FrameBuffer);
++    }
+     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
++    if ((GLuint)bound != g3FrameBuffer) {
++      glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)bound);
++    }
+   }
+ }
+ 
+diff --git a/libraries/sim/src/sim_settings.cpp b/libraries/sim/src/sim_settings.cpp
+index 3ed3454..364ba20 100644
+--- a/libraries/sim/src/sim_settings.cpp
++++ b/libraries/sim/src/sim_settings.cpp
+@@ -350,6 +350,16 @@ void DrawFastForward() {
+   }
+ }
+ 
++void DrawLeftStick() {
++  SIM_config_pad_settings_type &pad = SIM_GetConfigPtr()->padSettings;
++  bool on = pad.leftStickDpad != 0;
++  if (Toggle("Left stick as D-pad", "The left stick moves you and the menu cursors like the D-pad, which keeps "
++             "working too. One direction at a time: the way the stick is pushed furthest.", &on)) {
++    pad.leftStickDpad = on ? TRUE : FALSE;
++    SaveConfig();
++  }
++}
++
+ void DrawControls() {
+   if (sCaptureTarget != nullptr && SDL_GetTicks64() > sCaptureUntil) {
+     sCaptureTarget = nullptr;
+@@ -360,6 +370,7 @@ void DrawControls() {
+   Note("Back button or R3: this menu. L3: the Gear on the whole lower screen. R2: fast-forward. The D-pad always "
+        "works as the D-pad.");
+   Section("Controller");
++  DrawLeftStick();
+   for (const Control &control : kControls) {
+     if (control.joyKey != nullptr && strcmp(control.name, "Up") != 0 && strcmp(control.name, "Down") != 0 &&
+         strcmp(control.name, "Left") != 0 && strcmp(control.name, "Right") != 0) {
+@@ -373,6 +384,7 @@ void DrawControls() {
+     ControlRow(control, false);
+   }
+   Section("Controller");
++  DrawLeftStick();
+   for (const Control &control : kControls) {
+     if (control.joyKey != nullptr) {
+       ControlRow(control, true);
+diff --git a/libraries/sim/src/sim_shaders.cpp b/libraries/sim/src/sim_shaders.cpp
+index 5fa013a..01fcfd8 100644
+--- a/libraries/sim/src/sim_shaders.cpp
++++ b/libraries/sim/src/sim_shaders.cpp
+@@ -24,6 +24,10 @@ const char * G3EdgeFragmentShader =
+ #include "shaders/g3_edge_fragment.glsl"
+ ;
+ 
++const char * G3AlphaFragmentShader =
++#include "shaders/g3_alpha_fragment.glsl"
++;
++
+ const char * G2VertexShader =
+ #include "shaders/g2_vertex.glsl"
+ ;
+diff --git a/libraries/sim7/src/snd/snd_channel.c b/libraries/sim7/src/snd/snd_channel.c
+index 623964b..f7bc24c 100644
+--- a/libraries/sim7/src/snd/snd_channel.c
++++ b/libraries/sim7/src/snd/snd_channel.c
+@@ -56,6 +56,26 @@ static void DummySoundEffectCallback(int chNo, void * stream, int len, void * us
+ static void ChannelFinishedCallback(int chNo, void * arg);
+ static void OneShotFinishedCallback(int chNo, void * arg);
+ 
++#ifdef SDK_PORT
++// The registers of the sixteen channels are the s_SIM_snd* arrays here. REG_SOUND0*_ADDR are the
++// addresses of single variables: with the offset of another channel they are somewhere in the
++// variables that follow, e.g. channel 3's timer was written into the VBlank counter.
++static int GetChannelPan(int chNo)
++{
++    return (int)((s_SIM_sndcnt[chNo] & REG_SND_SOUND0CNT_PAN_MASK) >> REG_SND_SOUND0CNT_PAN_SHIFT);
++}
++
++static void PutChannelPan(int chNo, int pan)
++{
++    s_SIM_sndcnt[chNo] = (s_SIM_sndcnt[chNo] & ~REG_SND_SOUND0CNT_PAN_MASK) | ((u32)pan << REG_SND_SOUND0CNT_PAN_SHIFT);
++}
++
++static void PutChannelVolume(int chNo, int volume)
++{
++    s_SIM_sndcnt[chNo] = (s_SIM_sndcnt[chNo] & ~REG_SND_SOUND0CNT_VOLUME_MASK) | (u32)volume;
++}
++#endif
++
+ 
+ void SND_SetupChannelPcm7(int chNo,
+                          const void *dataaddr,
+@@ -134,11 +154,13 @@ void SND_SetupChannelPsg7(int chNo,
+     pan = 127 - pan;
+ #endif
+ 
++    #ifndef SDK_PORT
+     *((REGType32v *)(REG_SOUND0CNT_ADDR + offset)) = REG_SND_SOUND0CNT_FIELD(FALSE, SND_WAVE_FORMAT_PSG, 0,
+                                                                              duty, pan, 0,
+                                                                              shift, volume);
+ 
+     *((REGType16v *)(REG_SOUND0TMR_ADDR + offset)) = (u16)(0x10000 - timer);
++    #endif
+ 
+     #ifdef SDK_PORT
+     s_SIM_sndcnt[chNo] = REG_SND_SOUND0CNT_FIELD(FALSE, SND_WAVE_FORMAT_PSG, 0,
+@@ -171,12 +193,14 @@ void SND_SetupChannelNoise7(int chNo, int volume, SNDChannelDataShift shift, int
+     pan = 127 - pan;
+ #endif
+ 
++    #ifndef SDK_PORT
+     *((REGType32v *)(REG_SOUND0CNT_ADDR + offset)) = REG_SND_SOUND0CNT_FIELD(FALSE, SND_WAVE_FORMAT_NOISE, 0,
+                                                                              0,
+                                                                              pan, 0,
+                                                                              shift, volume);
+ 
+     *((REGType16v *)(REG_SOUND0TMR_ADDR + offset)) = (u16)(0x10000 - timer);
++    #endif
+ 
+     #ifdef SDK_PORT
+     s_SIM_sndcnt[chNo] = REG_SND_SOUND0CNT_FIELD(FALSE, SND_WAVE_FORMAT_NOISE, 0,
+@@ -219,13 +243,19 @@ void SND_SetChannelVolume7(int chNo, int volume, SNDChannelDataShift shift)
+     sOrgVolume[chNo] = (u8)volume;
+     if (sSurroundDecay > 0 && ((1 << chNo) & SURROUND_CHANNEL_MASK))
+     {
++        #ifdef SDK_PORT
++        pan = GetChannelPan(chNo);
++        #else
+         pan = *((REGType8v *)(REG_SOUND0CNT_PAN_ADDR + SND_CHANNEL_REG_OFFSET(chNo)));
++        #endif
+         volume = CalcSurroundDecay(volume, pan);
+     }
+ 
++    #ifndef SDK_PORT
+     *((REGType16v *)(REG_SOUND0CNT_VOL_16_ADDR + SND_CHANNEL_REG_OFFSET(chNo))) = REG_SND_SOUND0CNT_VOL_16_FIELD(0,
+                                                                                                                  shift,
+                                                                                                                  volume);
++    #endif
+     
+     #ifdef SDK_PORT
+     u32 reg = s_SIM_sndcnt[chNo];
+@@ -251,10 +281,10 @@ void SND_SetChannelTimer7(int chNo, int timer)
+     SDK_MINMAX_ASSERT(chNo, SND_CHANNEL_MIN, SND_CHANNEL_MAX);
+     SDK_MINMAX_ASSERT(timer, SND_CHANNEL_TIMER_MIN, SND_CHANNEL_TIMER_MAX);
+ 
+-    *((REGType16v *)(REG_SOUND0TMR_ADDR + SND_CHANNEL_REG_OFFSET(chNo))) = (u16)(0x10000 - timer);
+-
+     #ifdef SDK_PORT
+     s_SIM_sndtmr[chNo] = (0x10000 - timer) & 0xFFFF;
++    #else
++    *((REGType16v *)(REG_SOUND0TMR_ADDR + SND_CHANNEL_REG_OFFSET(chNo))) = (u16)(0x10000 - timer);
+     #endif
+ }
+ 
+@@ -286,10 +316,10 @@ void SND_SetChannelPan7(int chNo, int pan)
+     if (sSurroundDecay > 0 && ((1 << chNo) & SURROUND_CHANNEL_MASK))
+     {
+         volume = CalcSurroundDecay(sOrgVolume[chNo], pan);
+-        *((REGType8v *)(REG_SOUND0CNT_VOL_ADDR + SND_CHANNEL_REG_OFFSET(chNo))) = (u8)volume;
+         #ifdef SDK_PORT
+-        //sndcnt_p->volumeMul = volume & 0b1111111;
+-        //sndcnt_p->volumeDiv = (volume > 8) & 0b11;
++        PutChannelVolume(chNo, volume);
++        #else
++        *((REGType8v *)(REG_SOUND0CNT_VOL_ADDR + SND_CHANNEL_REG_OFFSET(chNo))) = (u8)volume;
+         #endif
+     }
+ }
+@@ -337,6 +367,14 @@ void SND_SetMasterPan7(int pan)
+ 
+     sMasterPan = pan;
+ 
++    #ifdef SDK_PORT
++    for (chNo = 0; chNo < SND_CHANNEL_NUM; chNo++)
++    {
++        PutChannelPan(chNo, pan >= 0 ? pan : sOrgPan[chNo]);
++    }
++    return;
++    #endif
++
+     if (pan >= 0)
+     {
+         for (chNo = 0; chNo < SND_CHANNEL_NUM; chNo++)
+@@ -380,12 +418,16 @@ void SNDi_SetSurroundDecay7(int decay)
+     {
+         if ((1 << chNo) & SURROUND_CHANNEL_MASK)
+         {
++            #ifdef SDK_PORT
++            PutChannelVolume(chNo, CalcSurroundDecay(sOrgVolume[chNo], GetChannelPan(chNo)));
++            #else
+             offset = SND_CHANNEL_REG_OFFSET(chNo);
+             pan = *((REGType8v *)(REG_SOUND0CNT_PAN_ADDR + offset));
+ 
+             volume = CalcSurroundDecay(sOrgVolume[chNo], pan);
+ 
+             *((REGType8v *)(REG_SOUND0CNT_VOL_ADDR + offset)) = (u8)volume;
++            #endif
+         }
+     }
+ }
+diff --git a/libraries/snd/src/snd_bank.c b/libraries/snd/src/snd_bank.c
+index c85201b..66a5587 100644
+--- a/libraries/snd/src/snd_bank.c
++++ b/libraries/snd/src/snd_bank.c
+@@ -1,4 +1,7 @@
+ #include <nitro/snd/common/bank.h>
++#ifdef SDK_PORT
++    #include <stddef.h>
++#endif
+ 
+ #ifndef SDK_FROM_TOOL
+     #include <nitro/misc.h>
+@@ -154,6 +157,14 @@ void SND_DestroyWaveArc (SNDWaveArc * waveArc)
+     SNDi_UnlockMutex();
+ }
+ 
++/* The data at one of a bank's instrument offsets */
++#ifdef SDK_PORT
++/* The offsets are the file's; NitroSystem's LoadBank moved what they point at, as the links before it grew to 64 bits */
++#define INST_DATA(bank, offset) ((u8 *)(bank) + (offset) + (offsetof(SNDBankData, instCount) - offsetof(WIN_SNDBankData, instCount)))
++#else
++#define INST_DATA(bank, offset) ((u8 *)(bank) + (offset))
++#endif
++
+ BOOL SND_ReadInstData (const SNDBankData * bank, int prgNo, int key, SNDInstData * inst)
+ {
+     u32 instOffset;
+@@ -191,22 +202,14 @@ BOOL SND_ReadInstData (const SNDBankData * bank, int prgNo, int key, SNDInstData
+     case SND_INST_DIRECTPCM:
+     case SND_INST_NULL:
+     {
+-        #ifdef SDK_PORT
+-        const SNDInstParam * param = (const SNDInstParam *)((u8 *)bank + instOffset + 32);
+-        #else
+-        const SNDInstParam * param = (const SNDInstParam *)((u8 *)bank + instOffset);
+-        #endif
++        const SNDInstParam * param = (const SNDInstParam *)INST_DATA(bank, instOffset);
+ 
+         inst->param = *param;
+         break;
+     }
+     case SND_INST_DRUM_SET:
+     {
+-        #ifdef SDK_PORT
+-        const SNDDrumSet * drumSet = (const SNDDrumSet *)((u8 *)bank + instOffset + 32);
+-        #else
+-        const SNDDrumSet * drumSet = (const SNDDrumSet *)((u8 *)bank + instOffset);
+-        #endif
++        const SNDDrumSet * drumSet = (const SNDDrumSet *)INST_DATA(bank, instOffset);
+         u8 min = MI_ReadByte(&drumSet->min);
+         u8 max = MI_ReadByte(&drumSet->max);
+ 
+@@ -221,11 +224,7 @@ BOOL SND_ReadInstData (const SNDBankData * bank, int prgNo, int key, SNDInstData
+     case SND_INST_KEY_SPLIT:
+     {
+         int index = 0;
+-        #ifdef SDK_PORT
+-        const SNDKeySplit * keySplit = (const SNDKeySplit *)((u8 *)bank + instOffset + 32);
+-        #else
+-        const SNDKeySplit * keySplit = (const SNDKeySplit *)((u8 *)bank + instOffset);
+-        #endif
++        const SNDKeySplit * keySplit = (const SNDKeySplit *)INST_DATA(bank, instOffset);
+ 
+         while (key > MI_ReadByte(&keySplit->key[index])) {
+             index++;
+@@ -277,7 +276,7 @@ BOOL SND_WriteInstData (SNDBankData * bank, int prgNo, int key, const struct SND
+     case SND_INST_DIRECTPCM:
+     case SND_INST_NULL:
+     {
+-        SNDInstParam * param = (SNDInstParam *)((u8 *)bank + instOffset);
++        SNDInstParam * param = (SNDInstParam *)INST_DATA(bank, instOffset);
+ 
+         bank->instOffset[prgNo] = (instOffset << 8) | inst->type;
+         *param = inst->param;
+@@ -285,7 +284,7 @@ BOOL SND_WriteInstData (SNDBankData * bank, int prgNo, int key, const struct SND
+     }
+     case SND_INST_DRUM_SET:
+     {
+-        SNDDrumSet * drumSet = (SNDDrumSet *)((u8 *)bank + instOffset);
++        SNDDrumSet * drumSet = (SNDDrumSet *)INST_DATA(bank, instOffset);
+         u8 min = MI_ReadByte(&drumSet->min);
+         u8 max = MI_ReadByte(&drumSet->max);
+ 
+@@ -300,7 +299,7 @@ BOOL SND_WriteInstData (SNDBankData * bank, int prgNo, int key, const struct SND
+     case SND_INST_KEY_SPLIT:
+     {
+         int index = 0;
+-        SNDKeySplit * keySplit = (SNDKeySplit *)((u8 *)bank + instOffset);
++        SNDKeySplit * keySplit = (SNDKeySplit *)INST_DATA(bank, instOffset);
+ 
+         while (key > MI_ReadByte(&keySplit->key[index])) {
+             index++;
+@@ -360,14 +359,14 @@ BOOL SND_GetNextInstData (const SNDBankData * bank, SNDInstData * inst, SNDInstP
+         case SND_INST_DIRECTPCM:
+         case SND_INST_NULL:
+         {
+-            const SNDInstParam * param = (const SNDInstParam *)((u8 *)bank + instOffset);
++            const SNDInstParam * param = (const SNDInstParam *)INST_DATA(bank, instOffset);
+             inst->param = *param;
+             pos->prgNo++;
+             return TRUE;
+         }
+         case SND_INST_DRUM_SET:
+         {
+-            const SNDDrumSet * drumSet = (const SNDDrumSet *)((u8 *)bank + instOffset);
++            const SNDDrumSet * drumSet = (const SNDDrumSet *)INST_DATA(bank, instOffset);
+             for (; pos->index < drumSet->max - drumSet->min + 1; pos->index++) {
+                 *inst = drumSet->instOffset[pos->index];
+                 pos->index++;
+@@ -377,7 +376,7 @@ BOOL SND_GetNextInstData (const SNDBankData * bank, SNDInstData * inst, SNDInstP
+         }
+         case SND_INST_KEY_SPLIT:
+         {
+-            const SNDKeySplit * keySplit = (const SNDKeySplit *)((u8 *)bank + instOffset);
++            const SNDKeySplit * keySplit = (const SNDKeySplit *)INST_DATA(bank, instOffset);
+             for (; pos->index < SND_INST_KEYSPLIT_MAX; pos->index++) {
+                 if (keySplit->key[pos->index] == 0)
+                     break;

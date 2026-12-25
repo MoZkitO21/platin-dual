@@ -41,6 +41,7 @@
 #include "unk_02054884.h"
 
 #include "res/text/bank/tv_reporter_interviews.h"
+#include "global/pm_version.h"
 
 typedef void (*TVInterview_SaveResponseFunction)(FieldSystem *, u16);
 typedef void (*TVInterview_LoadMessageFunction)(FieldSystem *, StringTemplate *);

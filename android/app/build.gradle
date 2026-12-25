@@ -7,7 +7,7 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'org.pokeplatinum.port'
+        applicationId 'org.pokeplatinum.dual.de'
         // Android 10+: the AYN Thor ships Android 13
         minSdk 29
         targetSdk 35
@@ -16,7 +16,7 @@ android {
 
         ndk {
             // libmain.so is built by meson for arm64 only (see .github/workflows/build_android.yml)
-            abiFilters 'arm64-v8a'
+            abiFilters System.getenv('PLATIN_ABI') ?: 'arm64-v8a'
         }
     }
 
@@ -26,10 +26,10 @@ android {
         // The key is public (committed with its password), so anyone can sign an APK that
         // installs over this app; the README tells players to install from Releases only.
         stable {
-            storeFile file('stable.keystore')
-            storePassword 'android'
-            keyAlias 'pokeplatinum'
-            keyPassword 'android'
+            storeFile file(System.getenv('PLATIN_KEYSTORE') ?: 'stable.keystore')
+            storePassword System.getenv('PLATIN_KEYPASS') ?: 'android'
+            keyAlias System.getenv('PLATIN_KEYALIAS') ?: 'pokeplatinum'
+            keyPassword System.getenv('PLATIN_KEYPASS') ?: 'android'
         }
     }
 

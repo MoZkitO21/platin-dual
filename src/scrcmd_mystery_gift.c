@@ -39,6 +39,7 @@
 #include "vars_flags.h"
 
 #include "res/text/bank/mystery_gift_deliveryman.h"
+#include "global/pm_version.h"
 
 #define RANDOMIZE_PERSONALITY          0
 #define RANDOMIZE_PERSONALITY_NO_SHINY 1

@@ -1,5 +1,6 @@
 // "Use another Repel?" See port/repel_prompt.h
 #include "port/repel_prompt.h"
+#include "port/rom_language.h"
 
 #include <nitro.h>
 #include <string.h>
@@ -127,9 +128,15 @@ static BOOL FieldTask_RepelPrompt(FieldTask *task)
         LoadStandardWindowGraphics(fieldSystem->bgConfig, BG_LAYER_MAIN_3, WINDOW_TILE_START, WINDOW_PALETTE, 0,
             HEAP_ID_FIELD1);
         String_Clear(prompt->text);
-        AppendAscii(prompt->text, "The Repel's effect wore off.\nUse another ");
-        AppendItemName(prompt->text, prompt->item);
-        AppendAscii(prompt->text, "?");
+        if (RomLanguage_IsGerman()) {
+            AppendAscii(prompt->text, "Der Schutz wirkt nicht mehr.\nNoch einen ");
+            AppendItemName(prompt->text, prompt->item);
+            AppendAscii(prompt->text, " einsetzen?");
+        } else {
+            AppendAscii(prompt->text, "The Repel's effect wore off.\nUse another ");
+            AppendItemName(prompt->text, prompt->item);
+            AppendAscii(prompt->text, "?");
+        }
         ShowText(prompt);
         prompt->state = STATE_WAIT_QUESTION;
         break;
@@ -163,9 +170,9 @@ static BOOL FieldTask_RepelPrompt(FieldTask *task)
         String *player = TrainerInfo_NameNewString(SaveData_GetTrainerInfo(fieldSystem->saveData), HEAP_ID_FIELD1);
         String_Concat(prompt->text, player);
         String_Free(player);
-        AppendAscii(prompt->text, " used the\n");
+        AppendAscii(prompt->text, RomLanguage_IsGerman() ? " setzt\n" : " used the\n");
         AppendItemName(prompt->text, prompt->item);
-        AppendAscii(prompt->text, ".");
+        AppendAscii(prompt->text, RomLanguage_IsGerman() ? " ein." : ".");
         ShowText(prompt);
         prompt->state = STATE_WAIT_USED;
         break;

@@ -34,6 +34,7 @@
 #include "vram_transfer.h"
 
 #include "res/graphics/poffin_case/feeding_cutscene/cutscene.naix"
+#include "global/pm_version.h"
 
 #define MON_SPRITE_FAR_SIZE      0x1000
 #define MON_SPRITE_FAR_X         128

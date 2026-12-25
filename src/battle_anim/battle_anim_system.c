@@ -37,6 +37,8 @@
 #include "particle_system.h"
 #include "pltt_transfer.h"
 #include "pokemon.h"
+#include "port/battle_backdrop.h"
+#include "port/gen5_sprites.h"
 #include "pokemon_sprite.h"
 #include "sound.h"
 #include "sound_playback.h"
@@ -384,6 +386,15 @@ enum HeapID BattleAnimSystem_GetHeapID(BattleAnimSystem *system)
     return system->heapID;
 }
 
+// The 2D copies of the Pokemon: the one in the background and those that are objects
+static void BattleAnimSystem_EndCopies(BattleAnimSystem *system)
+{
+    Gen5Sprites_EndCopies(system);
+    for (int i = 0; i < BATTLE_ANIM_SCRIPT_MAX_POKEMON_SPRITES; i++) {
+        Gen5Sprites_EndCopies(&system->pokemonSprites[i]);
+    }
+}
+
 BOOL BattleAnimSystem_Delete(BattleAnimSystem *system)
 {
     if (BattleAnimSystem_IsActive(system) == FALSE) {
@@ -394,6 +405,7 @@ BOOL BattleAnimSystem_Delete(BattleAnimSystem *system)
         NARC_dtor(system->arcs[i]);
     }
 
+    BattleAnimSystem_EndCopies(system);
     Heap_Free(system->context);
     Heap_Free(system);
 
@@ -1038,6 +1050,8 @@ static void BattleAnimScriptCmd_End(BattleAnimSystem *system)
         }
     }
 
+    BattleBackdrop_SetBaseLayerFull(FALSE);
+    BattleAnimSystem_EndCopies(system);
     system->soundEffectWaitTimer = 0;
     system->endDelayFrames = 0;
 
@@ -1700,7 +1714,10 @@ static void BattleAnimScriptCmd_LoadPokemonSpriteIntoBg(BattleAnimSystem *system
     int battler = BattleAnimSystem_GetBattlerWithRole(system, battlerRole);
     enum NarcID narcID = system->context->pokemonSpriteData[battler]->narcID;
     int paletteIndex = system->context->pokemonSpriteData[battler]->palette;
-    charData = system->context->pokemonSpriteData[battler]->tiles;
+    charData = Gen5Sprites_MakeCopy(system, BattleAnimSystem_GetBattlerSprite(system, battler), Bg_GetCharPtr(BATTLE_BG_BASE));
+    if (charData == NULL) {
+        charData = system->context->pokemonSpriteData[battler]->tiles;
+    }
     int form = system->context->battlerForms[battler];
 
     int memberIndex;
@@ -1713,6 +1730,7 @@ static void BattleAnimScriptCmd_LoadPokemonSpriteIntoBg(BattleAnimSystem *system
     u8 *bgTiles = Bg_GetCharPtr(BATTLE_BG_BASE);
     MI_CpuFill8(bgTiles, 0, 10 * 10 * 2 * TILE_SIZE_4BPP);
 
+    BattleBackdrop_SetBaseLayerFull(FALSE);
     Bg_ToggleLayer(BATTLE_BG_BASE, FALSE);
     Bg_LoadTiles(system->bgConfig, BATTLE_BG_BASE, charData, 10 * 10 * ((8 / 2) * 8), 0);
     PaletteData_LoadBufferFromFileStart(
@@ -1764,6 +1782,7 @@ static void BattleAnimScriptCmd_RemovePokemonSpriteFromBg(BattleAnimSystem *syst
     MI_CpuFill8(bgTiles, 0, 10 * 10 * 2 * TILE_SIZE_4BPP);
 
     BattleAnimSystem_CancelTrackingTask(system, BATTLE_ANIM_TRACKING_TASK_BG);
+    Gen5Sprites_EndCopy(bgTiles);
 }
 
 static void BattleAnimScriptCmd_InitPokemonSpriteManager(BattleAnimSystem *system)
@@ -1867,7 +1886,6 @@ static void BattleAnimScriptCmd_AddPokemonSprite(BattleAnimSystem *system)
     int battler = BattleAnimSystem_GetBattlerWithRole(system, battlerRole);
     enum NarcID narcID = system->context->pokemonSpriteData[battler]->narcID;
     int paletteIndex = system->context->pokemonSpriteData[battler]->palette;
-    charData = system->context->pokemonSpriteData[battler]->tiles;
     int battlerForm = system->context->battlerForms[battler];
 
     PokemonSprite *battlerSprite = BattleAnimSystem_GetBattlerSprite(system, battler);
@@ -1912,6 +1930,10 @@ static void BattleAnimScriptCmd_AddPokemonSprite(BattleAnimSystem *system)
 
     if (BattleAnimSystem_GetBattlerSprite(system, battler) != NULL) {
         NNSG2dImageProxy *proxy = Sprite_GetImageProxy(sprite->sprite);
+        charData = Gen5Sprites_MakeCopy(&system->pokemonSprites[spriteID], battlerSprite, (u8 *)G2_GetOBJCharPtr() + proxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN]);
+        if (charData == NULL) {
+            charData = system->context->pokemonSpriteData[battler]->tiles;
+        }
         VramTransfer_Request(
             NNS_GFD_DST_2D_OBJ_CHAR_MAIN,
             proxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN],
@@ -1956,6 +1978,10 @@ static void BattleAnimScriptCmd_FreePokemonSpriteManager(BattleAnimSystem *syste
 {
     BattleAnimScript_Next(system);
 
+    for (int i = 0; i < BATTLE_ANIM_SCRIPT_MAX_POKEMON_SPRITES; i++) {
+        Gen5Sprites_EndCopies(&system->pokemonSprites[i]);
+    }
+
     if (system->pokemonSpriteManager != NULL) {
         SpriteSystem_FreeResourcesAndManager(system->context->spriteSystem, system->pokemonSpriteManager);
     }
@@ -1971,6 +1997,7 @@ static void BattleAnimScriptCmd_RemovePokemonSprite(BattleAnimSystem *system)
     BattleAnimScript_Next(system);
 
     if (system->pokemonSprites[spriteID] != NULL) {
+        Gen5Sprites_EndCopies(&system->pokemonSprites[spriteID]);
         Sprite_DeleteAndFreeResources(system->pokemonSprites[spriteID]);
     }
 
@@ -3895,7 +3922,6 @@ BattleMonOBJData *BattleMonOBJData_New(BattleSystem *battleSys, enum HeapID heap
 
             narcID = btlMonObjData->pokemonSpriteDataArray[battler]->narcID;
             paletteIdx = btlMonObjData->pokemonSpriteDataArray[battler]->palette;
-            tiles = btlMonObjData->pokemonSpriteDataArray[battler]->tiles;
 
             {
                 int resourceIdx;
@@ -3947,6 +3973,10 @@ BattleMonOBJData *BattleMonOBJData_New(BattleSystem *battleSys, enum HeapID heap
                     NNSG2dImageProxy *imageProxy;
 
                     imageProxy = Sprite_GetImageProxy(managedSprite->sprite);
+                    tiles = Gen5Sprites_MakeCopy(btlMonObjData, pokemonSprite, (u8 *)G2_GetOBJCharPtr() + imageProxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN]);
+                    if (tiles == NULL) {
+                        tiles = btlMonObjData->pokemonSpriteDataArray[battler]->tiles;
+                    }
                     VramTransfer_Request(NNS_GFD_DST_2D_OBJ_CHAR_MAIN, imageProxy->vramLocation.baseAddrOfVram[NNS_G2D_VRAM_TYPE_2DMAIN], tiles, 10 * 10 * ((8 / 2) * 8));
                 }
 
@@ -3973,6 +4003,7 @@ BattleMonOBJData *BattleMonOBJData_NewAll(BattleSystem *battleSys, enum HeapID h
 
 void BattleMonOBJData_Free(BattleMonOBJData *btlMonObjData)
 {
+    Gen5Sprites_EndCopies(btlMonObjData);
     for (int i = 0; i < 4; i++) {
         if (btlMonObjData->managedSprites[i] == NULL) {
             continue;
@@ -3988,6 +4019,7 @@ void BattleMonOBJData_Free(BattleMonOBJData *btlMonObjData)
 
 void BattleMonOBJData_FreeForBattler(BattleMonOBJData *btlMonObjData, int unused)
 {
+    Gen5Sprites_EndCopies(btlMonObjData);
     for (int i = 0; i < 4; i++) {
         if (btlMonObjData->managedSprites[i] == NULL) {
             continue;

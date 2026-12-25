@@ -10,6 +10,7 @@
 #include "narc.h"
 #include "palette.h"
 #include "pokemon_sprite.h"
+#include "port/gen5_sprites.h"
 
 #include "res/pokemon/pl_otherpoke.naix"
 
@@ -446,6 +447,7 @@ void *PokemonSpriteManager_New(enum HeapID heapID)
 
     monSpriteMan->needLoadChar = TRUE;
     monSpriteMan->needLoadPltt = TRUE;
+    Gen5Sprites_AddManager(monSpriteMan);
 
     return monSpriteMan;
 }
@@ -457,6 +459,7 @@ void PokemonSpriteManager_DrawSprites(PokemonSpriteManager *monSpriteMan)
 
     BufferPokemonSpriteCharData(monSpriteMan);
     BufferPokemonSpritePlttData(monSpriteMan);
+    Gen5Sprites_UpdateCopies(monSpriteMan);
 
     NNS_G3dGeFlushBuffer();
 
@@ -489,7 +492,25 @@ void PokemonSpriteManager_DrawSprites(PokemonSpriteManager *monSpriteMan)
             G3_MaterialColorSpecEmi(GX_RGB(16, 16, 16), GX_RGB(0, 0, 0), FALSE);
             G3_PolygonAttr(GX_LIGHTMASK_NONE, GX_POLYGONMODE_MODULATE, GX_CULL_NONE, monSpriteMan->sprites[i].polygonID, monSpriteMan->sprites[i].transforms.alpha, 0);
 
-            if (monSpriteMan->sprites[i].transforms.partialDraw) {
+            Gen5SpriteQuad gen5Quad;
+            if (Gen5Sprites_Prepare(monSpriteMan, i, &gen5Quad)) {
+                const PokemonSpriteTransforms *transforms = &monSpriteMan->sprites[i].transforms;
+                const int scaleX = transforms->partialDraw ? MON_AFFINE_SCALE(1) : transforms->scaleX;
+                const int scaleY = transforms->partialDraw ? MON_AFFINE_SCALE(1) : transforms->scaleY;
+
+                NNS_G2dDrawSpriteFast(
+                    transforms->xCenter + ((gen5Quad.x * scaleX) >> MON_AFFINE_SHIFT) + transforms->xOffset,
+                    transforms->yCenter + ((gen5Quad.y * scaleY) >> MON_AFFINE_SHIFT) + transforms->yOffset - monSpriteMan->sprites[i].shadow.height,
+                    transforms->zCenter + transforms->zOffset,
+                    (gen5Quad.width * scaleX) >> MON_AFFINE_SHIFT,
+                    (gen5Quad.height * scaleY) >> MON_AFFINE_SHIFT,
+                    0,
+                    0,
+                    256,
+                    256);
+                // Back to the texture with the shadows and the original sprites
+                G3_TexImageParam(monSpriteMan->imageProxy.attr.fmt, GX_TEXGEN_TEXCOORD, monSpriteMan->imageProxy.attr.sizeS, monSpriteMan->imageProxy.attr.sizeT, GX_TEXREPEAT_NONE, GX_TEXFLIP_NONE, monSpriteMan->imageProxy.attr.plttUse, monSpriteMan->charBaseAddr);
+            } else if (monSpriteMan->sprites[i].transforms.partialDraw) {
                 u0 = sMonSpriteTextureCoords[i][monSpriteMan->sprites[i].currSpriteFrame][0] + monSpriteMan->sprites[i].transforms.drawXOffset;
                 u1 = sMonSpriteTextureCoords[i][monSpriteMan->sprites[i].currSpriteFrame][0] + monSpriteMan->sprites[i].transforms.drawXOffset + monSpriteMan->sprites[i].transforms.drawWidth;
                 v0 = sMonSpriteTextureCoords[i][monSpriteMan->sprites[i].currSpriteFrame][1] + monSpriteMan->sprites[i].transforms.drawYOffset;
@@ -567,6 +588,7 @@ void PokemonSpriteManager_DrawSprites(PokemonSpriteManager *monSpriteMan)
 
 void PokemonSpriteManager_Free(PokemonSpriteManager *monSpriteMan)
 {
+    Gen5Sprites_RemoveManager(monSpriteMan);
     Heap_Free(monSpriteMan->charRawData);
     Heap_Free(monSpriteMan->plttRawData);
     Heap_Free(monSpriteMan->plttRawDataUnfaded);
@@ -1449,6 +1471,8 @@ static void BufferPokemonSpritePlttData(PokemonSpriteManager *monSpriteMan)
             }
 
             Heap_Free(nclrFile);
+            Gen5Sprites_LoadPalette(&monSpriteMan->sprites[i].template, &monSpriteMan->plttRawData[PALETTE_SIZE * i]);
+            Gen5Sprites_LoadPalette(&monSpriteMan->sprites[i].template, &monSpriteMan->plttRawDataUnfaded[PALETTE_SIZE * i]);
 
             if (monSpriteMan->sprites[i].shadow.plttSlot) {
                 nclrFile = NARC_AllocAndReadWholeMemberByIndexPair(NARC_INDEX_POKETOOL__POKEGRA__PL_OTHERPOKE, pokemon_shadows_pal_NCLR, monSpriteMan->heapID);

@@ -50,6 +50,7 @@
 #include "constants/charcode.h"
 #include "../port/charcode_convert.h"
 #include "port/randomizer.h"
+#include "port/rom_language.h"
 #endif
 
 #define NUM_STARTER_OPTIONS 3
@@ -1338,7 +1339,7 @@ static void SetRandomStarterText(Window *window, enum HeapID heapID, int positio
     text[length++] = 0xFF00;
     text[length++] = 1;
     text[length++] = 0;
-    CharCode_FromAscii("!\nWill you take this Pok\x01mon?", text + length, (int)NELEMS(text) - length);
+    CharCode_FromAscii(RomLanguage_IsGerman() ? "!\nM\xC3\xB6" "chtest du dieses Pok\x01" "mon nehmen?" : "!\nWill you take this Pok\x01mon?", text + length, (int)NELEMS(text) - length);
 
     String *string = String_Init(NELEMS(text), heapID);
     String_CopyChars(string, text);

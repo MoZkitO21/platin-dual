@@ -38,6 +38,7 @@
 #include "system.h"
 #include "text.h"
 #include "unk_0203D1B8.h"
+#include "global/pm_version.h"
 
 typedef struct {
     u8 unk_00;

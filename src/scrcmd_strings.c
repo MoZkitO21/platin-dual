@@ -29,6 +29,7 @@
 #include "trainer_info.h"
 #include "unk_0205DFC4.h"
 #include "vars_flags.h"
+#include "global/pm_version.h"
 
 static String *GetSpeciesNameString(u16 speciesId, enum HeapID heapID);
 

@@ -22,6 +22,7 @@
 #include "res/text/bank/tough_words.h"
 #include "res/text/bank/trainer_words.h"
 #include "res/text/bank/union_words.h"
+#include "port/rom_language.h"
 
 #define DUPLICATE_WORDS 0xFFFE
 
@@ -3223,7 +3224,9 @@ static void EasyChatWordList_InitGroups(EasyChatWordList *wordList)
 {
     for (int i = 0, total = 0; i < EASY_CHAT_GROUP_COUNT; i++) {
         wordList->groupStartIndices[i] = total;
-        wordList->groupWordCounts[i] = sGroupData[i].processFunc(wordList, sGroupData[i].words, sGroupData[i].length, &wordList->wordsByGroup[total]);
+        RomWordList words = { sGroupData[i].words, sGroupData[i].length };
+        RomLanguage_WordGroup(i, &words); // the ROM's order
+        wordList->groupWordCounts[i] = sGroupData[i].processFunc(wordList, words.words, words.length, &wordList->wordsByGroup[total]);
         total += wordList->groupWordCounts[i];
     }
 }
@@ -3336,7 +3339,8 @@ static void EasyChatWordList_InitAlphabetical(EasyChatWordList *wordList)
 
     for (int i = 0; i < NELEMS(sWordsByAlphabet); i++) {
         wordList->letterStartIndices[i] = total;
-        wordList->letterWordCounts[i] = EasyChatWordList_ProcessAlphabetical(wordList, sWordsByAlphabet[i], wordList->wordsByLetter, total);
+        const u16 *words = RomLanguage_WordsByLetter(i);
+        wordList->letterWordCounts[i] = EasyChatWordList_ProcessAlphabetical(wordList, words != NULL ? words : sWordsByAlphabet[i], wordList->wordsByLetter, total);
         total += wordList->letterWordCounts[i];
     }
 }

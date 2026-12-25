@@ -1605,7 +1605,9 @@ u8 BattleMessage_PrintTrainerMessage(BattleSystem *battleSys, int trainerID, int
             }
 
             Window_FillTilemap(window, 0xFF);
-            printerID = Text_AddPrinterWithParams(window, FONT_MESSAGE, string, 0, 0, renderDelay, BattleMessage_Callback);
+            // Printed over the next frames: from a buffer that stays, not from the freed string
+            String_Copy(battleSys->msgBuffer, string);
+            printerID = Text_AddPrinterWithParams(window, FONT_MESSAGE, battleSys->msgBuffer, 0, 0, renderDelay, BattleMessage_Callback);
             String_Free(string);
         } else {
             String *string;
@@ -1636,7 +1638,9 @@ u8 BattleMessage_PrintTrainerMessage(BattleSystem *battleSys, int trainerID, int
 
             Window_FillTilemap(window, 0xFF);
 
-            printerID = Text_AddPrinterWithParams(window, FONT_MESSAGE, string, 0, 0, renderDelay, BattleMessage_Callback);
+            // Printed over the next frames: from a buffer that stays, not from the freed string
+            String_Copy(battleSys->msgBuffer, string);
+            printerID = Text_AddPrinterWithParams(window, FONT_MESSAGE, battleSys->msgBuffer, 0, 0, renderDelay, BattleMessage_Callback);
             String_Free(string);
             MessageLoader_Free(loader);
         }

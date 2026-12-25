@@ -24,6 +24,7 @@
 #include "sprite.h"
 #include "sprite_system.h"
 #include "sys_task_manager.h"
+#include "port/battle_backdrop.h"
 
 // -------------------------------------------------------------------
 // Shake
@@ -1081,6 +1082,7 @@ void BattleAnimScriptFunc_ScrollCustomBg(BattleAnimSystem *system)
     ctx->otherAlpha = SCROLL_CUSTOM_BG_OTHER_START_ALPHA;
     ctx->scrollFinished = FALSE;
 
+    BattleBackdrop_SetBaseLayerFull(TRUE);
     Bg_ToggleLayer(BATTLE_BG_BASE, FALSE);
 
     int bgID = BattleAnimSystem_GetScriptVar(system, SCROLL_CUSTOM_BG_VAR_BG_ID);
@@ -1261,6 +1263,7 @@ void BattleAnimScriptFunc_MuddyWater(BattleAnimSystem *system)
     ctx->otherAlpha = MUDDY_WATER_OTHER_START_ALPHA;
     ctx->scrollFinished = FALSE;
 
+    BattleBackdrop_SetBaseLayerFull(TRUE);
     Bg_ToggleLayer(BATTLE_BG_BASE, FALSE);
 
     int bgID = BattleAnimSystem_GetScriptVar(system, MUDDY_WATER_VAR_BG_ID);

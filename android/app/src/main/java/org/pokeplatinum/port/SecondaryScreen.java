@@ -1,8 +1,12 @@
 package org.pokeplatinum.port;
 
-import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.Presentation;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -10,6 +14,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -31,15 +37,53 @@ import android.view.WindowManager;
 final class SecondaryScreen implements DisplayManager.DisplayListener {
     private static final String TAG = "SecondaryScreen";
 
-    private final Activity activity;
+    private final PlatinumActivity activity;
     private final DisplayManager displayManager;
     private ScreenPresentation presentation;
     private boolean wanted;
 
-    SecondaryScreen(Activity activity) {
+    SecondaryScreen(PlatinumActivity activity) {
         this.activity = activity;
         this.displayManager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         displayManager.registerDisplayListener(this, new Handler(Looper.getMainLooper()));
+        listenHome();
+    }
+
+    /**
+     * The Home button goes to the display that was touched last. After a finger on the
+     * lower panel Android brings the launcher up there, behind the game's window, and the
+     * button seems dead: then the game sends the main display home itself. (The system
+     * tells every app of the button with this broadcast.)
+     */
+    private final BroadcastReceiver homeKey = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!wanted || !focused() || !"homekey".equals(intent.getStringExtra("reason"))) {
+                return;
+            }
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+            } catch (ActivityNotFoundException | SecurityException e) {
+                activity.moveTaskToBack(true);
+            }
+        }
+    };
+
+    @SuppressWarnings({"deprecation", "UnspecifiedRegisterReceiverFlag"})
+    private void listenHome() {
+        IntentFilter filter = new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.registerReceiver(homeKey, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            activity.registerReceiver(homeKey, filter);
+        }
+    }
+
+    /** Whether the lower panel's window holds the keyboard focus. */
+    boolean focused() {
+        return presentation != null && presentation.hasFocus;
     }
 
     void show() {
@@ -54,6 +98,7 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
 
     void release() {
         hide();
+        activity.unregisterReceiver(homeKey);
         displayManager.unregisterDisplayListener(this);
     }
 
@@ -148,10 +193,45 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
     static native void nativeTouch(boolean down, float x, float y);
 
     private static final class ScreenPresentation extends Presentation {
+        private final PlatinumActivity game;
         private int touchPointerId = -1;
+        boolean hasFocus;
 
-        ScreenPresentation(Context context, Display display) {
-            super(context, display);
+        ScreenPresentation(PlatinumActivity activity, Display display) {
+            super(activity, display);
+            game = activity;
+            setCancelable(false); // Back never closes it
+        }
+
+        /**
+         * A finger here makes this display the focused one, and Android then sends the
+         * buttons and sticks to the window focused on it. A window that can't take the
+         * focus leaves them to whatever app lies behind it (the handheld's launcher), and
+         * the game got no buttons until the other display was touched. So this window
+         * takes the focus and hands the buttons and sticks on to the game's.
+         */
+        @Override
+        public void onWindowFocusChanged(boolean focus) {
+            super.onWindowFocusChanged(focus);
+            hasFocus = focus;
+            game.focusMoved();
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getDeviceId() <= 0) {
+                return true; // the edge swipe: a stylus drag here, not a wish to leave
+            }
+            return game.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+        }
+
+        @Override
+        public boolean dispatchGenericMotionEvent(MotionEvent event) {
+            if (event.isFromSource(InputDevice.SOURCE_CLASS_JOYSTICK)) {
+                game.dispatchGenericMotionEvent(event);
+                return true; // (not made into arrow keys as well)
+            }
+            return super.dispatchGenericMotionEvent(event);
         }
 
         @Override
@@ -160,10 +240,8 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
 
             Window window = getWindow();
             if (window != null) {
-                // Not focusable: touching the lower panel must not pull keyboard/gamepad
-                // focus away from the game activity on the top panel.
-                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                // No text is typed here: the soft keyboard stays with the game's window
+                window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
 
@@ -185,6 +263,10 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
                 }
             });
             surfaceView.setOnTouchListener(this::onTouch);
+            // A drag from the edge is the stylus, not the system's Back
+            surfaceView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                    v.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                            new android.graphics.Rect(0, 0, r - l, b - t))));
             setContentView(surfaceView);
             hideSystemBars();
         }

@@ -20,6 +20,7 @@
 #include "string_list.h"
 #include "string_template.h"
 #include "text.h"
+#include "global/pm_version.h"
 
 #define POFFIN_LIST_VIEW_HEIGHT 6
 

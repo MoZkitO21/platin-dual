@@ -40,6 +40,7 @@
 
 #include "res/text/bank/country_names.h"
 #include "res/text/bank/gts.h"
+#include "global/pm_version.h"
 
 typedef struct GTSLevelRangeMessage {
     int messageId;

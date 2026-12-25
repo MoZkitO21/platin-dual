@@ -124,11 +124,43 @@ static const ScreenFadeFunc sScreenFadeFuncs[FADE_TYPE_MAX] = {
 
 static ScreenFadeManager sScreenFadeManager;
 
+#ifdef SDK_PORT
+// Every type after the two brightness fades is a wipe: even ones close the screen, odd ones open it
+static enum FadeType Port_ReplaceWipe(enum FadeType type, BOOL *wiped)
+{
+    if (type <= FADE_TYPE_BRIGHTNESS_IN || type >= FADE_TYPE_MAX) {
+        return type;
+    }
+
+    *wiped = TRUE;
+    return (type & 1) ? FADE_TYPE_BRIGHTNESS_IN : FADE_TYPE_BRIGHTNESS_OUT;
+}
+
+// A screen that was just set up shows its sprites a frame after its backgrounds. The wipes hid
+// that (they open from an edge or the middle); a fade in their place waits for it
+#define WIPE_IN_DELAY 1
+static int sWipeDelay = 0;
+#endif
+
 void StartScreenFade(enum FadeMode mode, enum FadeType typeMain, enum FadeType typeSub, u16 color, int steps, int framesPerStep, enum HeapID heapID)
 {
     GF_ASSERT(steps);
     GF_ASSERT(framesPerStep);
     GF_ASSERT(sScreenFadeManager.active == FALSE);
+
+#ifdef SDK_PORT
+    // The wipes (bars, circles, clamps) are hardware windows moved line by line. The port draws a
+    // frame at a time and only cuts part of the layers with them, so half-loaded screens showed
+    // through: they are brightness fades here, on both screens at once
+    BOOL wiped = FALSE;
+    typeMain = Port_ReplaceWipe(typeMain, &wiped);
+    typeSub = Port_ReplaceWipe(typeSub, &wiped);
+
+    if (wiped && (mode == FADE_MAIN_THEN_SUB || mode == FADE_SUB_THEN_MAIN)) {
+        mode = FADE_BOTH_SCREENS;
+    }
+    sWipeDelay = wiped && (typeMain == FADE_TYPE_BRIGHTNESS_IN || typeSub == FADE_TYPE_BRIGHTNESS_IN) ? WIPE_IN_DELAY : 0;
+#endif
 
     ScreenFadeManager *manager = &sScreenFadeManager;
     ZeroScreenFadeManager(manager);
@@ -157,6 +189,12 @@ void StartScreenFade(enum FadeMode mode, enum FadeType typeMain, enum FadeType t
 void ExecScreenFade(void)
 {
     ScreenFadeManager *manager = &sScreenFadeManager;
+#ifdef SDK_PORT
+    if (manager->active && sWipeDelay > 0) {
+        sWipeDelay--;
+        return;
+    }
+#endif
     if (manager->active && TryScreenFade(&manager->screen, &manager->mainScreenFade, &manager->subScreenFade) == TRUE) {
         ResetScreenFadeManager(manager);
     }
