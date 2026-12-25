@@ -70,6 +70,7 @@ Zurück-Taste drücken → **Extras** → **ROM auswählen**. Ab dem nächsten K
 kommst du jederzeit zurück zu den Bildern von Platin.
 
 <img src="docs/images/extras.png" width="600" alt="Die Seite Extras in den Einstellungen">
+
 ## Was du brauchst
 
 - Ein Android-Handheld (Android 10 oder neuer, 64 Bit). Getestet nur auf dem **Anbernic RG DDS**.
@@ -117,6 +118,7 @@ randomizer, Renegade Platinum, link play and more; see its [manual](docs/thor/RE
 **Optional features** (pictures [above](#optionale-features)): with your own ROM of Black or White, the Pokémon move
 all the time in battle; Black 2 or White 2 add the Gen 5 HP boxes. The app asks on the first start; later, press the
 back button and open **Extras**. It takes the pictures from your ROM; they don't come with the app.
+
 **Building:** as in [docs/thor/building.md](docs/thor/building.md). The changes to libntr are in
 `subprojects/packagefiles/libntr_platin_dual.patch` and are applied by meson. The released APK is signed with a
 private key, so an APK you build yourself doesn't install over it.
